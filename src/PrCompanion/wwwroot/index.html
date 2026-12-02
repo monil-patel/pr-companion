@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>PR Companion</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div id="app" class="app">
+    <header class="top">
+      <div class="title">
+        <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5" fill="#479ef5"/><g fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"><circle cx="8" cy="7" r="1.8"/><circle cx="8" cy="17" r="1.8"/><circle cx="16" cy="17" r="1.8"/><path d="M8 8.8v6.4M16 15.2V10a2 2 0 0 0-2-2h-3"/><path d="M12.5 6.3 11 8l1.5 1.7"/></g></svg>
+        <span>Pull requests</span>
+      </div>
+      <button id="refresh" class="icon-btn" title="Refresh (R)" aria-label="Refresh">
+        <svg viewBox="0 0 20 20"><path d="M10 3.5a6.5 6.5 0 0 1 5.6 3.2V4.5a.5.5 0 0 1 1 0v3.75a.5.5 0 0 1-.5.5h-3.75a.5.5 0 0 1 0-1h2.4A5.5 5.5 0 1 0 15.5 10a.5.5 0 0 1 1 0A6.5 6.5 0 1 1 10 3.5Z"/></svg>
+      </button>
+      <button id="more" class="icon-btn" title="More options" aria-label="More options" aria-haspopup="menu">
+        <svg viewBox="0 0 20 20"><circle cx="4.5" cy="10" r="1.3"/><circle cx="10" cy="10" r="1.3"/><circle cx="15.5" cy="10" r="1.3"/></svg>
+      </button>
+    </header>
+
+    <div class="search">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8.5 3a5.5 5.5 0 0 1 4.38 8.83l4.15 4.15a.75.75 0 0 1-1.06 1.06l-4.15-4.15A5.5 5.5 0 1 1 8.5 3Zm0 1.5a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"/></svg>
+      <input id="search" type="search" placeholder="Search title, repo, branch, or author" aria-label="Search pull requests" autocomplete="off">
+    </div>
+
+    <div class="toolbar">
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" data-tab="mine">Mine <span class="count" id="countMine"></span></button>
+        <button class="tab" role="tab" data-tab="reviews">Reviews <span class="count" id="countReviews"></span></button>
+      </div>
+      <div class="spacer"></div>
+      <button id="providerBtn" class="btn" aria-haspopup="menu"><span id="providerText">All sources</span>
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15.85 7.65a.5.5 0 0 0-.7 0L10 12.79 4.85 7.65a.5.5 0 1 0-.7.7l5.5 5.5c.2.2.5.2.7 0l5.5-5.5a.5.5 0 0 0 0-.7Z"/></svg>
+      </button>
+    </div>
+
+    <div id="summary" class="summary"></div>
+    <div id="banner" class="banner" hidden></div>
+
+    <main id="main">
+      <div id="list" class="list" role="list"></div>
+      <section id="accounts" class="accounts" hidden></section>
+    </main>
+
+    <footer class="foot">
+      <span id="updated"></span>
+      <span class="spacer"></span>
+      <span id="providers" class="providers"></span>
+    </footer>
+
+    <div id="status" class="status" hidden></div>
+    <div id="toast" class="toast" role="status" hidden></div>
+    <div id="menu" class="menu" role="menu" hidden></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
