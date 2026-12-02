@@ -1,0 +1,29 @@
+# .NET build and test output
+**/bin/
+**/obj/
+TestResults/
+*.trx
+*.coverage
+*.coveragexml
+
+# Local tooling and editor state
+.vs/
+*.suo
+*.user
+*.userosscache
+*.rsuser
+node_modules/
+.impeccable/hook.cache.json
+
+# Local configuration and private keys
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.pem
+*.key
+
+# Operating system files
+Thumbs.db
+.DS_Store
