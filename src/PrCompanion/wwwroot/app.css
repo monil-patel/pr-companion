@@ -324,7 +324,7 @@ main {
 .pr.cursor {
   background: var(--subtle-hover);
 }
-.pr:active:not(:has(.detail:active, .chev:active)) {
+.pr:active:not(:has(button:active)) {
   background: var(--subtle-press);
 }
 .pr.open {
@@ -771,6 +771,9 @@ main {
   position: absolute;
   z-index: 10;
   min-width: 200px;
+  max-width: calc(100% - 8px);
+  max-height: calc(100% - 8px);
+  overflow-y: auto;
   padding: 4px;
   border-radius: 8px;
   background: var(--surface);
@@ -794,10 +797,13 @@ main {
   border-radius: 4px;
   text-align: left;
 }
-.menu button:hover,
+.menu button:enabled:hover,
 .menu button:focus-visible {
   background: var(--subtle-hover);
   outline: none;
+}
+.menu button:disabled {
+  color: var(--text-3);
 }
 .menu .check {
   width: 16px;

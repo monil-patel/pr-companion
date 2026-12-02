@@ -231,6 +231,10 @@ internal sealed class PopupForm : Form
                 case "open":
                     OpenUrl(message.Text("url"));
                     break;
+                case "openPullRequestApp":
+                    var copied = OpenPullRequestApp(message.Text("app"), message.Text("url"));
+                    Post(new { type = "ack", id, copied });
+                    break;
                 case "copy":
                     Clipboard.SetText(message.Text("text"));
                     Post(new { type = "ack", id });
@@ -318,6 +322,22 @@ internal sealed class PopupForm : Form
         if (!Uri.TryCreate(value, UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttps)
             throw new InvalidOperationException("Only HTTPS links can be opened.");
         Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true });
+    }
+
+    private static bool OpenPullRequestApp(string app, string value)
+    {
+        if (app == "vscode" && !HasProtocolHandler("vscode"))
+            throw new InvalidOperationException("Install VS Code and its GitHub Pull Requests extension to open this pull request.");
+        var launch = PullRequestAppLinks.Create(app, value, HasProtocolHandler("ghapp"));
+        if (launch.CopyText is not null) Clipboard.SetText(launch.CopyText);
+        Process.Start(new ProcessStartInfo(launch.Link.AbsoluteUri) { UseShellExecute = true });
+        return launch.CopyText is not null;
+    }
+
+    private static bool HasProtocolHandler(string scheme)
+    {
+        using var handler = Registry.ClassesRoot.OpenSubKey($@"{scheme}\shell\open\command");
+        return handler is not null;
     }
 
     private void Post(object message) => web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(message, SettingsStore.JsonOptions));

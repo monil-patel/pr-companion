@@ -113,3 +113,143 @@ test("uses green only for a confirmed ready pull request", () => {
   assert.equal(result.sev, "good");
   assert.deepEqual(Array.from(result.parts), ["Ready to merge"]);
 });
+
+const openedUrls = [];
+const renderContext = vm.createContext({
+  h: (tag, props, ...children) => ({
+    tag,
+    props: props || {},
+    children: children.flat(Infinity).filter((child) => child != null && child !== false),
+  }),
+  icon: (name, cls) => ({ tag: "svg", props: { name, class: cls }, children: [] }),
+  status: getStatus,
+  state: { expanded: null },
+  PROVIDER: { github: "GitHub", ado: "Azure DevOps" },
+  PROVIDER_ICON: {},
+  numberOf: (item) => `#${item.number}`,
+  ago: () => "now",
+  openUrl: (url) => openedUrls.push(url),
+  window: { getSelection: () => ({ isCollapsed: true }) },
+});
+vm.runInContext(
+  source.slice(source.indexOf("function prRow("), source.indexOf("function showStatusTooltip(")),
+  renderContext,
+);
+vm.runInContext(source.slice(source.indexOf("function detail("), source.indexOf("function toggle(")), renderContext);
+const renderRow = vm.runInContext("prRow", renderContext);
+const renderDetail = vm.runInContext("detail", renderContext);
+
+function nodes(node) {
+  return typeof node === "object" ? [node, ...node.children.flatMap(nodes)] : [];
+}
+
+function renderedPr(overrides = {}) {
+  return pr({
+    provider: "github",
+    key: "github/acme/app/42",
+    url: "https://github.com/acme/app/pull/42",
+    org: "acme",
+    repo: "app",
+    number: 42,
+    updated: "2026-01-02T00:00:00Z",
+    ...overrides,
+  });
+}
+
+test("opens row content without intercepting the status or expand buttons", () => {
+  const item = renderedPr();
+  renderContext.state.expanded = item.key;
+  const row = renderRow(item);
+  openedUrls.length = 0;
+  row.props.onclick({ target: { closest: () => null } });
+  assert.deepEqual(openedUrls, [item.url]);
+  row.props.onclick({ target: { closest: () => ({ tagName: "BUTTON" }) } });
+  assert.equal(openedUrls.length, 1);
+  assert.equal(nodes(row).filter((node) => node.tag === "button").length, 2);
+  assert.equal(
+    nodes(row).some((node) => node.props.class === "actions"),
+    false,
+  );
+});
+
+test("summarizes successful checks and policies while preserving all other results", () => {
+  const detail = renderDetail(
+    renderedPr({
+      policies: [
+        ...Array.from({ length: 20 }, (_, i) => ({ name: `Approved policy ${i}`, state: "success" })),
+        { name: "Required link", state: "failure", note: "rejected" },
+        { name: "Build policy", state: "pending", note: "queued" },
+        { name: "Unknown policy", state: "unknown" },
+      ],
+      checks: {
+        state: "failure",
+        items: [
+          { name: "Passing check", state: "success" },
+          { name: "Failed check", state: "failure", duration: "2m" },
+          { name: "Pending check", state: "pending" },
+          { name: "Unknown check", state: "unknown" },
+        ],
+      },
+    }),
+  );
+  const names = nodes(detail)
+    .filter((node) => node.props.class === "name")
+    .map((node) => node.children[0]);
+  assert.deepEqual(names, [
+    "None",
+    "Required link",
+    "Build policy",
+    "Unknown policy",
+    "20 passed",
+    "Failed check",
+    "Pending check",
+    "Unknown check",
+    "1 passed",
+  ]);
+  assert.equal(nodes(detail).filter((node) => node.props.class === "glyph warn").length, 4);
+});
+
+test("renders all-passing and missing status results without hiding unknown status", () => {
+  const passing = renderDetail(
+    renderedPr({
+      checks: {
+        items: [
+          { name: "Build", state: "success" },
+          { name: "Tests", state: "success" },
+        ],
+      },
+    }),
+  );
+  assert.deepEqual(
+    nodes(passing)
+      .filter((node) => node.props.class === "name")
+      .map((node) => node.children[0]),
+    ["None", "2 passed"],
+  );
+  const missing = renderDetail(renderedPr());
+  assert.ok(nodes(missing).some((node) => node.children.includes("No status reported")));
+});
+
+test("keeps Copilot available for Azure DevOps and disables VS Code there", () => {
+  const menuContext = vm.createContext({});
+  vm.runInContext(
+    source.slice(source.indexOf("function prMenuItems("), source.indexOf('$("more").addEventListener')),
+    menuContext,
+  );
+  const labels = (item) =>
+    Object.fromEntries(
+      vm
+        .runInContext(
+          "prMenuItems",
+          menuContext,
+        )(item)
+        .filter((entry) => entry !== "-")
+        .map((entry) => [entry.label, entry]),
+    );
+  const ado = labels(renderedPr({ provider: "ado" }));
+  assert.equal(ado["Open in VS Code"].disabled, true);
+  assert.notEqual(ado["Open in GitHub Copilot"].disabled, true);
+  const github = labels(renderedPr());
+  assert.equal(github["Open in VS Code"].disabled, false);
+  assert.notEqual(github["Open in GitHub Copilot"].disabled, true);
+});

@@ -35,6 +35,15 @@ function load(force) {
 function openUrl(url) {
   demo ? window.open(url, "_blank", "noopener") : send({ type: "open", url });
 }
+async function openPullRequestApp(pr, app) {
+  if (demo) return toast("Open this pull request from the Windows app to use this action.");
+  try {
+    const result = await request("openPullRequestApp", { app, url: pr.url });
+    if (result.copied) toast("PR link copied. In Copilot, press Ctrl+K and paste it to open the PR session.");
+  } catch (err) {
+    toast(`Could not open pull request: ${err.message}`);
+  }
+}
 async function copyText(text, what) {
   try {
     if (demo) {
@@ -312,10 +321,11 @@ function prRow(pr) {
       "data-key": pr.key,
       title: `${PROVIDER[pr.provider]} · ${pr.account}`,
       onclick: (e) => {
-        if (!e.target.closest(".detail, .chev, .status-icon")) openUrl(pr.url);
+        if (!e.target.closest("button") && window.getSelection()?.isCollapsed !== false) openUrl(pr.url);
       },
       oncontextmenu: (e) => {
         e.preventDefault();
+        e.currentTarget.focus({ preventScroll: true });
         prMenu(pr, e.clientX, e.clientY);
       },
     },
@@ -423,8 +433,8 @@ function detail(pr) {
   const stateIcon = {
     success: ["check", "good"],
     failure: ["x", "bad"],
-    pending: ["pending", "idle"],
-    unknown: ["unknown", "idle"],
+    pending: ["pending", "warn"],
+    unknown: ["unknown", "warn"],
   };
   const line = (ic, cls, name, val) =>
     h(
@@ -435,6 +445,16 @@ function detail(pr) {
       val ? h("span", { class: "val" }, val) : null,
     );
   const checkLabel = pr.provider === "github" ? "Checks" : "Builds";
+  const resultLines = (items) => {
+    if (!items.length) return line("unknown", "warn", "No status reported");
+    const passed = items.filter((item) => item.state === "success").length;
+    return [
+      ...items
+        .filter((item) => item.state !== "success")
+        .map((item) => line(...stateIcon[item.state], item.name, item.note || item.duration)),
+      passed ? line("check", "good", `${passed} passed`) : null,
+    ];
+  };
 
   return h(
     "div",
@@ -454,31 +474,9 @@ function detail(pr) {
             )
           : line(null, "", "None"),
       ),
-      pr.policies
-        ? [
-            h("dt", {}, "Policies"),
-            h(
-              "dd",
-              {},
-              pr.policies.map((p) => line(...stateIcon[p.state], p.name, p.note)),
-            ),
-          ]
-        : null,
+      pr.policies ? [h("dt", {}, "Policies"), h("dd", {}, resultLines(pr.policies))] : null,
       h("dt", {}, checkLabel),
-      h(
-        "dd",
-        {},
-        pr.checks.items?.length
-          ? pr.checks.items.map((c) => line(...stateIcon[c.state], c.name, c.duration))
-          : line("unknown", "idle", "No status reported"),
-      ),
-    ),
-    h(
-      "div",
-      { class: "actions" },
-      h("button", { class: "btn accent", onclick: () => openUrl(pr.url) }, "Open"),
-      h("button", { class: "btn", onclick: () => openUrl(pr.checksUrl || pr.url) }, checkLabel),
-      h("button", { class: "btn", onclick: () => copyText(pr.head, "branch name") }, "Copy branch"),
+      h("dd", {}, resultLines(pr.checks.items || [])),
     ),
   );
 }
@@ -719,12 +717,31 @@ function currentPr() {
 document.addEventListener("keydown", (e) => {
   const inSearch = e.target === $("search");
   if (e.target.closest?.("select")) return;
+  if (!$("menu").hidden) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      hideMenu(true);
+    } else if (e.key === "Tab") {
+      hideMenu();
+    } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
+      e.preventDefault();
+      const buttons = [...$("menu").querySelectorAll("button:not(:disabled)")];
+      const index = buttons.indexOf(document.activeElement);
+      const next =
+        e.key === "Home"
+          ? 0
+          : e.key === "End"
+            ? buttons.length - 1
+            : (index + (e.key === "ArrowUp" ? -1 : 1) + buttons.length) % buttons.length;
+      buttons[next]?.focus();
+    }
+    return;
+  }
   if (e.key === "Escape") {
     if (!$("status-tooltip").hidden) {
       hideStatusTooltip();
       return;
     }
-    if (!$("menu").hidden) return hideMenu();
     if (state.view === "accounts") {
       state.view = "list";
       return render();
@@ -750,7 +767,12 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.target.closest?.("input, textarea")) return;
   if (e.target.closest?.("button, input") && (e.key === "Enter" || e.key === " ")) return;
-  if (e.key === "/") {
+  if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && currentPr()) {
+    e.preventDefault();
+    const row = document.activeElement?.closest?.(".pr") || rows()[state.cursor];
+    const bounds = row.getBoundingClientRect();
+    prMenu(currentPr(), bounds.left + 12, bounds.top + 12);
+  } else if (e.key === "/") {
     e.preventDefault();
     $("search").focus();
   } else if (e.key === "ArrowDown" || e.key === "j") {
@@ -770,8 +792,11 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ---------- menus ----------
+let menuAnchor;
 function showMenu(items, x, y) {
   const m = $("menu");
+  menuAnchor = document.activeElement;
+  hideStatusTooltip();
   m.replaceChildren(
     ...items.map((it) =>
       it === "-"
@@ -783,8 +808,10 @@ function showMenu(items, x, y) {
               {
                 role: it.checked == null ? "menuitem" : "menuitemradio",
                 "aria-checked": it.checked == null ? null : String(!!it.checked),
+                disabled: it.disabled,
+                title: it.title,
                 onclick: () => {
-                  hideMenu();
+                  hideMenu(true);
                   it.run();
                 },
               },
@@ -799,32 +826,51 @@ function showMenu(items, x, y) {
     app = $("app").getBoundingClientRect();
   m.style.left = `${Math.max(4, Math.min(x - app.left, app.width - r.width - 4))}px`;
   m.style.top = `${Math.max(4, Math.min(y - app.top, app.height - r.height - 4))}px`;
-  m.querySelector("button")?.focus();
+  m.querySelector("button:not(:disabled)")?.focus();
 }
-function hideMenu() {
+function hideMenu(restoreFocus = false) {
   $("menu").hidden = true;
+  if (restoreFocus && menuAnchor?.isConnected) menuAnchor.focus({ preventScroll: true });
 }
 document.addEventListener("mousedown", (e) => {
   if (!e.target.closest(".menu")) hideMenu();
 });
 
 function prMenu(pr, x, y) {
-  showMenu(
-    [
-      { label: "Open in browser", kbd: "Enter", run: () => openUrl(pr.url) },
-      { label: pr.provider === "github" ? "Open checks" : "Open builds", run: () => openUrl(pr.checksUrl || pr.url) },
-      { label: "Open repository", run: () => openUrl(pr.repoUrl) },
-      "-",
-      { label: "Copy link", kbd: "C", run: () => copyText(pr.url, "link") },
-      { label: "Copy branch name", run: () => copyText(pr.head, "branch name") },
-      {
-        label: "Copy as Markdown",
-        run: () => copyText(`[${pr.org}/${pr.repo}${numberOf(pr)}: ${pr.title}](${pr.url})`, "Markdown link"),
-      },
-    ],
-    x,
-    y,
-  );
+  showMenu(prMenuItems(pr), x, y);
+}
+
+function prMenuItems(pr) {
+  return [
+    { label: "Open in browser", kbd: "Enter", run: () => openUrl(pr.url) },
+    {
+      label: "Open in VS Code",
+      disabled: pr.provider !== "github",
+      title:
+        pr.provider === "github"
+          ? "Requires the GitHub Pull Requests extension in VS Code."
+          : "VS Code has no pull request view for Azure DevOps.",
+      run: () => openPullRequestApp(pr, "vscode"),
+    },
+    {
+      label: "Open in GitHub Copilot",
+      title:
+        pr.provider === "github"
+          ? "Opens the PR view in the Copilot app."
+          : "Copies the PR link and opens Copilot. Paste it into Quick Open to open the PR session.",
+      run: () => openPullRequestApp(pr, "copilot"),
+    },
+    "-",
+    { label: pr.provider === "github" ? "Open checks" : "Open builds", run: () => openUrl(pr.checksUrl || pr.url) },
+    { label: "Open repository", run: () => openUrl(pr.repoUrl) },
+    "-",
+    { label: "Copy link", kbd: "C", run: () => copyText(pr.url, "link") },
+    { label: "Copy branch name", run: () => copyText(pr.head, "branch name") },
+    {
+      label: "Copy as Markdown",
+      run: () => copyText(`[${pr.org}/${pr.repo}${numberOf(pr)}: ${pr.title}](${pr.url})`, "Markdown link"),
+    },
+  ];
 }
 
 $("more").addEventListener("click", (e) => {

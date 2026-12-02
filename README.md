@@ -17,6 +17,15 @@ Install the .NET 8 SDK, the WebView2 Runtime, GitHub CLI, and Azure CLI. The Git
 Select the taskbar button to open or minimize the popup. Select outside the popup to minimize it without removing its taskbar button. The notification-area icon also opens or minimizes the popup.
 
 Select a repository beside Search to filter the list. Hover over or focus a status icon to see checks and policies.
+Details show failed, pending, and unknown checks and policies by name. Successful results appear as a count.
+
+Select a row to open the PR in your browser. Select its arrow to show details.
+Right-click a row for checks, builds, repository links, and copy commands. Use **Shift+F10** for the same menu with the keyboard.
+
+The menu also offers **Open in VS Code** and **Open in GitHub Copilot**.
+VS Code opens GitHub.com PRs and requires the [GitHub Pull Requests extension](https://marketplace.visualstudio.com/items?itemName=GitHub.vscode-pull-request-github). VS Code has no Azure DevOps PR view.
+For GitHub.com PRs, the Copilot app opens its [PR view](https://docs.github.com/en/copilot/how-tos/github-copilot-app/open-with-deep-links). The link does not create a session.
+The Copilot app has no deep link for Azure DevOps PRs. PR Companion copies the PR link and opens the app. Press **Ctrl+K** and paste the link. If a session for that PR exists, the app opens it. If not, the app creates one. This requires the Azure DevOps extension in the Copilot app.
 
 To exit, select **Close window** from the taskbar menu or **Exit** from the notification-area menu. To reopen the popup, launch the executable or select its pinned taskbar button. A second launch activates the existing instance.
 
@@ -41,15 +50,16 @@ The UI in `src/PrCompanion/wwwroot` runs in a browser without the host. It uses 
 3. To show one provider, use **More** → **Show**. To manage GitHub accounts and Azure DevOps organizations, open **More** → **Settings**.
 4. To remove the centered popup frame, add `&fill`.
 
-| Key | Action |
-|---|---|
-| `/` | Focus search |
-| `j` / `k` or arrow keys | Move between PRs |
-| `Enter` | Open the PR |
-| `Space` | Expand or collapse the PR details |
-| `c` | Copy the PR link |
-| `r` | Refresh |
-| `Esc` | Close the menu, clear the search, leave settings, or hide the popup |
+| Key                     | Action                                                              |
+| ----------------------- | ------------------------------------------------------------------- |
+| `/`                     | Focus search                                                        |
+| `j` / `k` or arrow keys | Move between PRs                                                    |
+| `Enter`                 | Open the PR                                                         |
+| `Space`                 | Expand or collapse the PR details                                   |
+| `c`                     | Copy the PR link                                                    |
+| `Shift+F10`             | Open the row menu                                                   |
+| `r`                     | Refresh                                                             |
+| `Esc`                   | Close the menu, clear the search, leave settings, or hide the popup |
 
 ## Development
 
