@@ -82,6 +82,9 @@ const ICONS = {
   branch: "M6 3a2 2 0 0 0-.5 3.94v6.12a2 2 0 1 0 1 0V11c0-.55.45-1 1-1h4a2 2 0 0 0 2-2v-.06a2 2 0 1 0-1 0V8a1 1 0 0 1-1 1h-4c-.37 0-.7.1-1 .27V6.94A2 2 0 0 0 6 3Z",
   arrow: "M10.65 4.15a.5.5 0 0 1 .7 0l5.5 5.5a.5.5 0 0 1 0 .7l-5.5 5.5a.5.5 0 0 1-.7-.7L15.29 10.5H3.5a.5.5 0 0 1 0-1h11.79l-4.64-4.65a.5.5 0 0 1 0-.7Z",
   warn: "M8.68 2.79a1.5 1.5 0 0 1 2.64 0l6.5 12A1.5 1.5 0 0 1 16.5 17h-13a1.5 1.5 0 0 1-1.32-2.21l6.5-12ZM10 6.5a.5.5 0 0 0-.5.5v4.5a.5.5 0 0 0 1 0V7a.5.5 0 0 0-.5-.5Zm0 7a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Z",
+  chevron: "M4.15 7.15a.5.5 0 0 1 .7 0L10 12.29l5.15-5.14a.5.5 0 0 1 .7.7l-5.5 5.5a.5.5 0 0 1-.7 0l-5.5-5.5a.5.5 0 0 1 0-.7Z",
+  copy: "M8 2a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h6a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8ZM7 4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4ZM4 6a2 2 0 0 1 1-1.73V14.5A2.5 2.5 0 0 0 7.5 17h6.23A2 2 0 0 1 12 18H7.5A3.5 3.5 0 0 1 4 14.5V6Z",
+  draft: "M10 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16Zm0 1a7 7 0 1 0 0 14 7 7 0 0 0 0-14Z",
   back: "M9.35 4.15a.5.5 0 0 1 0 .7L4.71 9.5H16.5a.5.5 0 0 1 0 1H4.71l4.64 4.65a.5.5 0 0 1-.7.7l-5.5-5.5a.5.5 0 0 1 0-.7l5.5-5.5a.5.5 0 0 1 .7 0Z",
 };
 function icon(name, cls) {
@@ -95,31 +98,21 @@ function icon(name, cls) {
   return svg;
 }
 
-const AV_COLORS = ["#a4262c", "#ca5010", "#8764b8", "#038387", "#0078d4", "#498205", "#c239b3", "#5c2e91"];
-function avatar(name) {
-  let n = 0;
-  for (const c of name) n = (n * 31 + c.charCodeAt(0)) >>> 0;
-  const initials = name.split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
-  return h("span", { class: "avatar", style: { "--av": AV_COLORS[n % AV_COLORS.length] } }, initials);
-}
-
 const PROVIDER = { github: "GitHub", ado: "Azure DevOps" };
-const SRC_LABEL = { github: "GH", ado: "ADO" };
-const TONE = { danger: "var(--danger)", warn: "var(--warn)", ok: "var(--ok)", idle: "var(--idle)", brand: "var(--brand)" };
 
 // ---------- classification ----------
 // Unknown check or policy state never counts as passing; the PR stays in "Waiting".
 const MINE_BUCKETS = [
-  { id: "action", label: "Needs you", title: "Needs your action", tone: "danger" },
-  { id: "ready", label: "Approved", title: "Approved and passing", tone: "ok" },
-  { id: "waiting", label: "Waiting", title: "Waiting on others", tone: "brand" },
-  { id: "draft", label: "Drafts", title: "Drafts", tone: "idle" },
+  { id: "action", title: "Needs your action" },
+  { id: "ready", title: "Ready to merge" },
+  { id: "waiting", title: "Waiting on others" },
+  { id: "draft", title: "Drafts" },
 ];
 const REVIEW_BUCKETS = [
-  { id: "todo", label: "To review", title: "Waiting for your review", tone: "warn" },
-  { id: "rereview", label: "Updated", title: "Updated since your review", tone: "brand" },
-  { id: "done", label: "Reviewed", title: "You reviewed", tone: "idle" },
-  { id: "team", label: "Team", title: "Requested from your team", tone: "idle" },
+  { id: "todo", title: "Waiting for your review" },
+  { id: "rereview", title: "Updated since your review" },
+  { id: "done", title: "You reviewed" },
+  { id: "team", title: "Requested from your team" },
 ];
 
 function needsAction(pr) {
@@ -139,37 +132,45 @@ function bucketOf(pr) {
   return pr.updatedSinceMyVote ? "rereview" : "done";
 }
 
-function signals(pr) {
-  const out = [];
-  const s = (cls, ic, text) => out.push(h("span", { class: `sig ${cls}` }, icon(ic), text));
-  if (pr.conflicts) s("bad", "conflict", "Merge conflicts");
+const n = (count, word, plural) => `${count} ${count === 1 ? word : plural || word + "s"}`;
+const SEVERITY = { bad: 3, warn: 2, good: 1, idle: 0 };
+
+// One status line per row: the most severe facts first, then the glyph that matches the worst one.
+function status(pr) {
+  const parts = [];
+  const add = (sev, ic, text) => parts.push({ sev, ic, text });
   const c = pr.checks;
-  const n = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
-  if (c.state === "failure") s("bad", "x", `${c.failed} of ${n(c.total, "check")} failed`);
-  else if (c.state === "pending") s("idle", "pending", `${n(c.total - c.passed, "check")} running`);
-  else if (c.state === "success") s("good", "check", `${n(c.total, "check")} passed`);
-  else s("idle", "unknown", "Checks unknown");
+  if (pr.conflicts) add("bad", "conflict", "Merge conflicts");
+  if (c.state === "failure") add("bad", "x", `${c.failed} of ${n(c.total, "check")} failed`);
   const failedPolicies = pr.policies?.filter((p) => p.state === "failure").length;
-  if (failedPolicies) s("bad", "x", `${failedPolicies} ${failedPolicies === 1 ? "policy" : "policies"} failed`);
+  if (failedPolicies) add("bad", "x", `${n(failedPolicies, "policy", "policies")} failed`);
   if (pr.role === "author") {
-    if (pr.review === "changes") s("bad", "changes", "Changes requested");
-    else if (pr.review === "approved") s("good", "approved", "Approved");
-    else if (!pr.draft) s("idle", "people", `${n(pr.reviewers.filter((r) => !r.vote).length, "review")} pending`);
+    if (pr.review === "changes") add("bad", "changes", "Changes requested");
+    if (pr.unresolved) add("warn", "comment", n(pr.unresolved, "unresolved comment"));
+    if (pr.review === "approved") add("good", "check", "Approved");
+    if (c.state === "pending") add("idle", "pending", `${n(c.total - c.passed, "check")} running`);
+    if (!pr.draft && pr.review !== "approved" && pr.review !== "changes") {
+      const waiting = pr.reviewers.filter((r) => !r.vote).length;
+      add("idle", "pending", waiting ? `Waiting on ${n(waiting, "reviewer")}` : "No reviewers");
+    }
+    if (pr.draft) add("idle", "draft", "Draft");
+    if (!parts.length && c.state === "success") add("good", "check", "Checks passed");
+    if (!parts.length) add("idle", "unknown", "Checks unknown");
   } else {
-    s("idle", "people", `by ${pr.author}`);
-    if (pr.myVote === "approved") s("good", "approved", "You approved");
-    else if (pr.myVote === "changes") s("warn", "changes", "You requested changes");
+    const b = bucketOf(pr);
+    if (b === "rereview") add("warn", "pending", "New changes since your review");
+    if (pr.myVote === "approved" && b !== "rereview") add("good", "check", "You approved");
+    if (pr.myVote === "changes" && b !== "rereview") add("idle", "changes", "You requested changes");
+    if (b === "todo" || b === "team") add("idle", "pending", b === "team" ? "Requested from your team" : "Review requested");
+    if (c.state === "pending") add("idle", "pending", `${n(c.total - c.passed, "check")} running`);
   }
-  if (pr.unresolved) s("warn", "comment", `${pr.unresolved} unresolved`);
-  return out;
+  parts.sort((a, b) => SEVERITY[b.sev] - SEVERITY[a.sev]);
+  return { sev: parts[0].sev, ic: parts[0].ic, text: parts.slice(0, 2).map((p) => p.text).join(" · ") };
 }
 
 // ---------- state ----------
 const settings = JSON.parse(localStorage.getItem("prc.settings") || "null") || { tab: "mine", provider: "all" };
-const state = {
-  data: null, loadedAt: 0, loading: false, query: "", bucket: null,
-  expanded: null, cursor: -1, view: "list",
-};
+const state = { data: null, loadedAt: 0, loading: false, query: "", expanded: null, cursor: -1, view: "list" };
 const demoState = { mode: new URLSearchParams(location.search).get("state") || "ok" };
 function saveSettings() {
   localStorage.setItem("prc.settings", JSON.stringify(settings));
@@ -186,13 +187,12 @@ function visiblePrs(tab) {
 
 // ---------- rendering ----------
 function render() {
+  const settingsView = state.view === "accounts";
+  for (const id of ["list"]) $(id).hidden = settingsView;
+  for (const el of document.querySelectorAll(".tabs, .search")) el.hidden = settingsView;
+  $("accounts").hidden = !settingsView;
   renderTabs();
-  $("providerText").textContent = settings.provider === "all" ? "All sources" : PROVIDER[settings.provider];
-  $("list").hidden = state.view !== "list";
-  $("accounts").hidden = state.view !== "accounts";
-  $("summary").hidden = state.view !== "list";
-  if (state.view === "accounts") renderAccounts();
-  else { renderSummary(); renderList(); }
+  if (settingsView) renderAccounts(); else renderList();
   renderBanner();
   renderFooter();
 }
@@ -202,85 +202,76 @@ function renderTabs() {
   const mine = visiblePrs("mine"), reviews = visiblePrs("reviews");
   const action = mine.filter((p) => bucketOf(p) === "action").length;
   const todo = reviews.filter((p) => ["todo", "rereview"].includes(bucketOf(p))).length;
-  setCount($("countMine"), action || mine.length, action > 0);
-  setCount($("countReviews"), todo, todo > 0);
+  setCount($("countMine"), action);
+  setCount($("countReviews"), todo);
 }
-function setCount(el, n, hot) { el.textContent = n || ""; el.hidden = !n; el.classList.toggle("hot", hot); }
+function setCount(el, count) { el.textContent = count || ""; el.hidden = !count; }
 
 function buckets() { return settings.tab === "mine" ? MINE_BUCKETS : REVIEW_BUCKETS; }
-
-function renderSummary() {
-  const prs = visiblePrs(settings.tab);
-  $("summary").replaceChildren(...buckets().map((b) => {
-    const n = prs.filter((p) => bucketOf(p) === b.id).length;
-    return h("button", {
-      class: `tile${state.bucket === b.id ? " active" : ""}${n ? "" : " zero"}`,
-      style: { "--tone": TONE[b.tone] }, title: `Show only: ${b.title}`, "aria-pressed": String(state.bucket === b.id),
-      onclick: () => { state.bucket = state.bucket === b.id ? null : b.id; state.cursor = -1; render(); },
-    }, h("span", { class: "n" }, String(n)), h("span", { class: "l" }, b.label));
-  }));
-}
 
 function renderList() {
   const list = $("list");
   if (!state.data) { list.replaceChildren(); return; }
   const prs = visiblePrs(settings.tab).sort((a, b) => new Date(b.updated) - new Date(a.updated));
-  const groups = buckets().filter((b) => !state.bucket || state.bucket === b.id)
-    .map((b) => ({ ...b, items: prs.filter((p) => bucketOf(p) === b.id) })).filter((g) => g.items.length);
+  const groups = buckets().map((b) => ({ ...b, items: prs.filter((p) => bucketOf(p) === b.id) })).filter((g) => g.items.length);
 
   if (!groups.length) {
-    const msg = state.query ? ["No matches", `Nothing matches "${state.query}".`]
-      : settings.tab === "mine" ? ["No open pull requests", "PRs you create in connected accounts appear here."]
-      : ["You're all caught up", "No one is waiting for your review."];
+    const msg = state.query ? ["No results", `Nothing matches "${state.query}".`]
+      : settings.tab === "mine" ? ["No open pull requests", "Pull requests you create appear here."]
+      : ["All caught up", "No one is waiting for your review."];
     list.replaceChildren(h("div", { class: "empty" }, h("div", { class: "big" }, msg[0]), msg[1]));
     return;
   }
   list.replaceChildren(...groups.flatMap((g) => [
-    h("div", { class: "group", style: { "--tone": TONE[g.tone] } }, h("span", { class: "dot" }), g.title, h("span", { class: "gc" }, String(g.items.length))),
+    h("div", { class: "group" }, g.title, h("span", { class: "gc" }, String(g.items.length))),
     ...g.items.map(prRow),
   ]));
   applyCursor();
 }
 
+const numberOf = (pr) => `${pr.provider === "github" ? "#" : "!"}${pr.number}`;
+
 function prRow(pr) {
   const open = state.expanded === pr.key;
-  const num = pr.provider === "github" ? `#${pr.number}` : `!${pr.number}`;
+  const st = status(pr);
+  const sub = [`${pr.org}/${pr.repo}`, numberOf(pr), pr.role === "reviewer" ? pr.author : null].filter(Boolean).join(" · ");
   return h("div", {
-    class: `pr${open ? " open" : ""}`, role: "listitem", tabindex: "0", "data-key": pr.key, "aria-expanded": String(open),
-    onclick: (e) => { if (!e.target.closest(".detail, .open-btn")) toggle(pr.key); },
+    class: `pr${open ? " open" : ""}`, role: "listitem", tabindex: "0", "data-key": pr.key,
+    title: `${PROVIDER[pr.provider]} · ${pr.account}`,
+    onclick: (e) => { if (!e.target.closest(".detail, .chev")) openUrl(pr.url); },
     oncontextmenu: (e) => { e.preventDefault(); prMenu(pr, e.clientX, e.clientY); },
   },
-  h("div", { class: "meta" },
-    h("span", { class: `src ${pr.provider}`, title: `${PROVIDER[pr.provider]} · ${pr.account}` }, SRC_LABEL[pr.provider]),
-    h("span", { class: "repo", title: `${pr.org}/${pr.repo}` }, `${pr.org}/${pr.repo}`),
-    h("span", { class: "num" }, num), "·",
-    h("span", { class: "age", title: `Updated ${new Date(pr.updated).toLocaleString()}` }, ago(pr.updated))),
-  h("div", { class: "t", title: pr.title }, pr.draft ? h("span", { class: "draft" }, "Draft") : null, pr.title),
-  h("div", { class: "signals" }, signals(pr)),
-  h("button", { class: "open-btn", title: "Open in browser (O)", onclick: () => openUrl(pr.url) }, icon("external"), "Open"),
+  icon(st.ic, `glyph ${st.sev}`),
+  h("div", { class: "main" },
+    h("div", { class: "t" }, pr.title),
+    h("div", { class: "sub" }, sub),
+    h("div", { class: `state${st.sev === "bad" ? " bad" : ""}` }, st.text)),
+  h("div", { class: "age", title: `Updated ${new Date(pr.updated).toLocaleString()}` }, ago(pr.updated)),
+  h("button", { class: "chev", title: open ? "Hide details (Space)" : "Show details (Space)", "aria-expanded": String(open),
+    onclick: () => toggle(pr.key) }, icon("chevron")),
   open ? detail(pr) : null);
 }
 
 function detail(pr) {
-  const voteText = { approved: "Approved", changes: "Changes requested", suggestions: "Approved with suggestions", waiting: "Waiting for author", commented: "Commented" };
-  const voteIcon = { approved: ["approved", "good"], suggestions: ["approved", "good"], changes: ["changes", "bad"], waiting: ["pending", "warn"], commented: ["comment", "idle"] };
+  const voteText = { approved: "Approved", changes: "Requested changes", suggestions: "Approved with suggestions", waiting: "Waiting for author", commented: "Commented" };
   const stateIcon = { success: ["check", "good"], failure: ["x", "bad"], pending: ["pending", "idle"], unknown: ["unknown", "idle"] };
-  const row = (ic, cls, name, val) => h("div", { class: "row" }, h("span", { class: `sig ${cls}` }, icon(ic)), h("span", { class: "name", title: name }, name), val ? h("span", { class: "val" }, val) : null);
+  const line = (ic, cls, name, val) => h("div", { class: "line" }, ic ? icon(ic, `glyph ${cls}`) : null,
+    h("span", { class: "name", title: name }, name), val ? h("span", { class: "val" }, val) : null);
+  const checkLabel = pr.provider === "github" ? "Checks" : "Builds";
 
   return h("div", { class: "detail" },
-    h("div", { class: "branch", title: `${pr.head} → ${pr.base}` }, icon("branch"), h("span", {}, pr.head), icon("arrow"), h("span", {}, pr.base)),
-    h("h4", {}, "Reviewers"),
-    h("div", { class: "rows" }, pr.reviewers.length ? pr.reviewers.map((r) => h("div", { class: "row" }, avatar(r.name),
-      h("span", { class: "name" }, r.name + (r.required ? " (required)" : "")),
-      h("span", { class: `sig ${r.vote ? voteIcon[r.vote][1] : "idle"}` }, r.vote ? icon(voteIcon[r.vote][0]) : null, r.vote ? voteText[r.vote] : "Pending")))
-      : h("div", { class: "row" }, h("span", { class: "name" }, "No reviewers yet"))),
-    pr.policies ? [h("h4", {}, "Branch policies"), h("div", { class: "rows" }, pr.policies.map((p) => row(...stateIcon[p.state], p.name, p.note)))] : null,
-    h("h4", {}, pr.provider === "github" ? "Checks" : "Builds"),
-    h("div", { class: "rows" }, pr.checks.items?.length ? pr.checks.items.map((c) => row(...stateIcon[c.state], c.name, c.duration))
-      : row("unknown", "idle", "No status reported", null)),
+    h("dl", { class: "kv" },
+      h("dt", {}, "Branch"), h("dd", {}, h("code", { title: `${pr.head} → ${pr.base}` }, `${pr.head} → ${pr.base}`)),
+      h("dt", {}, "Reviewers"), h("dd", {}, pr.reviewers.length
+        ? pr.reviewers.map((r) => line(null, "", r.name + (r.required ? " (required)" : ""), r.vote ? voteText[r.vote] : "Pending"))
+        : line(null, "", "None")),
+      pr.policies ? [h("dt", {}, "Policies"), h("dd", {}, pr.policies.map((p) => line(...stateIcon[p.state], p.name, p.note)))] : null,
+      h("dt", {}, checkLabel), h("dd", {}, pr.checks.items?.length
+        ? pr.checks.items.map((c) => line(...stateIcon[c.state], c.name, c.duration))
+        : line("unknown", "idle", "No status reported"))),
     h("div", { class: "actions" },
-      h("button", { class: "btn primary", onclick: () => openUrl(pr.url) }, "Open PR"),
-      h("button", { class: "btn", onclick: () => openUrl(pr.checksUrl || pr.url) }, pr.provider === "github" ? "Checks" : "Builds"),
+      h("button", { class: "btn accent", onclick: () => openUrl(pr.url) }, "Open"),
+      h("button", { class: "btn", onclick: () => openUrl(pr.checksUrl || pr.url) }, checkLabel),
       h("button", { class: "btn", onclick: () => copyText(pr.head, "branch name") }, "Copy branch")));
 }
 
@@ -297,45 +288,51 @@ function renderBanner() {
   const failed = state.data && Object.entries(state.data.providers).filter(([, p]) => !p.ok);
   if (state.view !== "list" || !failed?.length) { b.hidden = true; return; }
   const [id, p] = failed[0];
-  b.replaceChildren(icon("warn"), h("div", { class: "b-body" },
-    h("div", {}, h("b", {}, `${PROVIDER[id]}: `), p.message, " Showing results from ", ago(p.lastSuccess), "."),
-    h("div", {}, "Run ", h("code", {}, p.fix), " then ", h("button", { onclick: () => refresh(true) }, "retry"), ".")));
+  b.replaceChildren(icon("warn", "glyph"), h("div", { class: "body" },
+    h("b", {}, `${PROVIDER[id]} sign-in expired`),
+    h("p", {}, `Showing results from ${ago(p.lastSuccess)}. Sign in again, then retry.`),
+    cmd(null, p.fix),
+    h("button", { class: "btn", onclick: () => refresh(true) }, "Retry")));
   b.hidden = false;
 }
 
 function renderFooter() {
   $("updated").textContent = state.loading ? "Refreshing…" : state.loadedAt ? `Updated ${ago(new Date(state.loadedAt).toISOString())}` : "";
-  const prov = state.data?.providers || {};
-  $("providers").replaceChildren(...Object.entries(prov).map(([id, p]) =>
-    h("span", { title: p.ok ? `${PROVIDER[id]} connected` : p.message }, h("i", { class: p.ok ? "" : "bad" }), PROVIDER[id])));
+  $("filter").textContent = settings.provider === "all" ? "" : `${PROVIDER[settings.provider]} only`;
+}
+
+function toggleSwitch(checked, label, onchange) {
+  return h("label", { class: "switch" }, h("input", { type: "checkbox", role: "switch", checked, "aria-label": label, onchange }), h("span"));
 }
 
 function renderAccounts() {
   const accts = state.data?.accounts || [];
-  const section = (provider) => accts.filter((a) => a.provider === provider).map((a) =>
-    h("div", { class: "acct" },
-      h("div", { class: "head" }, h("span", { class: `src ${a.provider}` }, SRC_LABEL[a.provider]), a.label, h("span", { class: "spacer" }),
-        h("span", { class: `pill ${a.ok ? "ok" : "bad"}` }, a.ok ? "Signed in" : "Needs sign-in")),
-      h("div", { class: "sub" }, "Credential: ", h("code", {}, a.credential)),
-      a.scope ? h("div", { class: "sub" }, a.scope) : null,
-      h("label", { class: "toggle" }, h("input", { type: "checkbox", checked: a.enabled, onchange: (e) => { a.enabled = e.target.checked; send({ type: "toggleAccount", id: a.id, enabled: a.enabled }); } }), "Show PRs from this account"),
-      a.projects ? h("div", { class: "sub" }, "Projects: ", a.projects.join(", "), " · ", h("button", { class: "link" }, "Edit")) : null,
-      !a.ok ? h("div", { class: "sub" }, "Fix: ", h("code", {}, a.fix)) : null));
+  const cards = (provider) => accts.filter((a) => a.provider === provider).map((a) => {
+    const desc = !a.ok ? `Sign-in expired. Run ${a.fix}` : a.projects ? `Projects: ${a.projects.join(", ")}` : a.scope;
+    return h("div", { class: "card", title: a.credential },
+      h("div", { class: "text" }, h("div", {}, a.label), h("div", { class: `desc${a.ok ? "" : " bad"}` }, desc)),
+      toggleSwitch(a.enabled, `Show pull requests from ${a.label}`, (e) => {
+        a.enabled = e.target.checked; send({ type: "toggleAccount", id: a.id, enabled: a.enabled });
+      }));
+  });
+  const pref = (label, desc, on) => h("div", { class: "card" },
+    h("div", { class: "text" }, h("div", {}, label), desc ? h("div", { class: "desc" }, desc) : null), toggleSwitch(on, label));
 
-  $("accounts").replaceChildren(
-    h("button", { class: "btn", onclick: () => { state.view = "list"; render(); } }, icon("back"), "Back"),
-    h("h3", { style: { "margin-top": "14px" } }, "GitHub"),
-    h("p", { class: "hint" }, "Uses accounts signed in with gh. The app never switches your active gh account."),
-    section("github"),
-    h("button", { class: "link" }, "+ Add GitHub host or account"),
-    h("h3", { style: { "margin-top": "18px" } }, "Azure DevOps"),
-    h("p", { class: "hint" }, "Uses an Entra token from az for each organization's tenant. The app never changes your active subscription."),
-    section("ado"),
-    h("button", { class: "link" }, "+ Add Azure DevOps organization"),
-    h("h3", { style: { "margin-top": "18px" } }, "Behavior"),
-    h("label", { class: "toggle" }, h("input", { type: "checkbox", checked: true }), "Refresh every 5 minutes while open, every 15 in the background"),
-    h("label", { class: "toggle" }, h("input", { type: "checkbox", checked: true }), "Show a taskbar badge when a PR needs you"),
-    h("label", { class: "toggle" }, h("input", { type: "checkbox" }), "Start with Windows"));
+  $("accounts").replaceChildren(...[
+    h("button", { class: "icon-btn back", title: "Back", "aria-label": "Back", onclick: () => { state.view = "list"; render(); } }, icon("back")),
+    h("h2", {}, "Settings"),
+    h("h3", {}, "GitHub"),
+    h("p", { class: "hint" }, "Accounts signed in with gh."),
+    cards("github"),
+    h("button", { class: "link add" }, "Add account"),
+    h("h3", {}, "Azure DevOps"),
+    h("p", { class: "hint" }, "Organizations reachable with your az sign-in."),
+    cards("ado"),
+    h("button", { class: "link add" }, "Add organization"),
+    h("h3", {}, "General"),
+    pref("Refresh automatically", "Every 5 minutes while open", true),
+    pref("Taskbar badge", "When a pull request needs you", true),
+    pref("Start with Windows", null, false)].flat());
 }
 
 // ---------- keyboard cursor ----------
@@ -366,11 +363,12 @@ document.addEventListener("keydown", (e) => {
     return send({ type: "hide" });
   }
   if (inSearch) { if (e.key === "ArrowDown") { e.preventDefault(); $("search").blur(); moveCursor(1); } return; }
-  if (e.key === "/" ) { e.preventDefault(); $("search").focus(); }
+  if (e.target.closest?.("button, input") && (e.key === "Enter" || e.key === " ")) return;
+  if (e.key === "/") { e.preventDefault(); $("search").focus(); }
   else if (e.key === "ArrowDown" || e.key === "j") { e.preventDefault(); moveCursor(1); }
   else if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); moveCursor(-1); }
-  else if (e.key === "Enter" && currentPr()) { e.preventDefault(); toggle(currentPr().key); }
-  else if (e.key === "o" && currentPr()) openUrl(currentPr().url);
+  else if (e.key === "Enter" && currentPr()) { e.preventDefault(); openUrl(currentPr().url); }
+  else if (e.key === " " && currentPr()) { e.preventDefault(); toggle(currentPr().key); }
   else if (e.key === "c" && currentPr()) copyText(currentPr().url, "link");
   else if (e.key === "1") setTab("mine");
   else if (e.key === "2") setTab("reviews");
@@ -380,13 +378,14 @@ document.addEventListener("keydown", (e) => {
 // ---------- menus ----------
 function showMenu(items, x, y) {
   const m = $("menu");
-  m.replaceChildren(...items.map((it) => it === "-" ? h("hr") :
-    h("button", { role: "menuitem", onclick: () => { hideMenu(); it.run(); } },
+  m.replaceChildren(...items.map((it) => it === "-" ? h("hr") : it.header ? h("div", { class: "label" }, it.header) :
+    h("button", { role: it.checked == null ? "menuitem" : "menuitemradio", "aria-checked": it.checked == null ? null : String(!!it.checked),
+      onclick: () => { hideMenu(); it.run(); } },
       h("span", { class: "check" }, it.checked ? "✓" : ""), it.label, it.kbd ? h("span", { class: "kbd" }, it.kbd) : null)));
   m.hidden = false;
-  const r = m.getBoundingClientRect();
-  m.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;
-  m.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
+  const r = m.getBoundingClientRect(), app = $("app").getBoundingClientRect();
+  m.style.left = `${Math.max(4, Math.min(x - app.left, app.width - r.width - 4))}px`;
+  m.style.top = `${Math.max(4, Math.min(y - app.top, app.height - r.height - 4))}px`;
   m.querySelector("button")?.focus();
 }
 function hideMenu() { $("menu").hidden = true; }
@@ -394,47 +393,40 @@ document.addEventListener("mousedown", (e) => { if (!e.target.closest(".menu")) 
 
 function prMenu(pr, x, y) {
   showMenu([
-    { label: "Open in browser", kbd: "O", run: () => openUrl(pr.url) },
+    { label: "Open in browser", kbd: "Enter", run: () => openUrl(pr.url) },
     { label: pr.provider === "github" ? "Open checks" : "Open builds", run: () => openUrl(pr.checksUrl || pr.url) },
     { label: "Open repository", run: () => openUrl(pr.repoUrl) },
     "-",
     { label: "Copy link", kbd: "C", run: () => copyText(pr.url, "link") },
     { label: "Copy branch name", run: () => copyText(pr.head, "branch name") },
-    { label: "Copy as Markdown", run: () => copyText(`[${pr.org}/${pr.repo}${pr.provider === "github" ? "#" : "!"}${pr.number}: ${pr.title}](${pr.url})`, "Markdown link") },
+    { label: "Copy as Markdown", run: () => copyText(`[${pr.org}/${pr.repo}${numberOf(pr)}: ${pr.title}](${pr.url})`, "Markdown link") },
   ], x, y);
 }
 
 $("more").addEventListener("click", (e) => {
   const r = e.currentTarget.getBoundingClientRect();
-  const items = [
-    { label: "Refresh", kbd: "R", run: () => refresh(true) },
-    { label: "Accounts and settings…", run: () => { state.view = "accounts"; render(); } },
-    "-",
-    { label: "Open GitHub pull requests", run: () => openUrl("https://github.com/pulls") },
-    { label: "Open Azure DevOps pull requests", run: () => openUrl("https://dev.azure.com/") },
-  ];
-  if (demo) items.push("-",
-    { label: "Demo: all providers healthy", checked: demoState.mode === "ok", run: () => setDemo("ok") },
-    { label: "Demo: Azure DevOps token expired", checked: demoState.mode === "adoerror", run: () => setDemo("adoerror") },
-    { label: "Demo: not signed in", checked: demoState.mode === "signedout", run: () => setDemo("signedout") },
-    { label: "Demo: nothing open", checked: demoState.mode === "empty", run: () => setDemo("empty") });
-  showMenu(items, r.right - 240, r.bottom + 4);
-});
-
-$("providerBtn").addEventListener("click", (e) => {
-  const r = e.currentTarget.getBoundingClientRect();
   const pick = (p) => () => { settings.provider = p; saveSettings(); state.cursor = -1; render(); };
-  showMenu([
-    { label: "All sources", checked: settings.provider === "all", run: pick("all") },
+  const items = [
+    { header: "Show" },
+    { label: "All", checked: settings.provider === "all", run: pick("all") },
     { label: "GitHub", checked: settings.provider === "github", run: pick("github") },
     { label: "Azure DevOps", checked: settings.provider === "ado", run: pick("ado") },
-  ], r.right - 210, r.bottom + 4);
+    "-",
+    { label: "Refresh", kbd: "R", run: () => refresh(true) },
+    { label: "Settings", run: () => { state.view = "accounts"; render(); } },
+  ];
+  if (demo) items.push("-", { header: "Preview state" },
+    { label: "Signed in", checked: demoState.mode === "ok", run: () => setDemo("ok") },
+    { label: "Azure DevOps expired", checked: demoState.mode === "adoerror", run: () => setDemo("adoerror") },
+    { label: "Signed out", checked: demoState.mode === "signedout", run: () => setDemo("signedout") },
+    { label: "Nothing open", checked: demoState.mode === "empty", run: () => setDemo("empty") });
+  showMenu(items, r.right - 200, r.bottom + 4);
 });
 
 for (const t of document.querySelectorAll(".tab")) t.addEventListener("click", () => setTab(t.dataset.tab));
 function setTab(tab) {
   settings.tab = tab; saveSettings();
-  state.bucket = null; state.expanded = null; state.cursor = -1; state.view = "list";
+  state.expanded = null; state.cursor = -1; state.view = "list";
   render();
 }
 $("search").addEventListener("input", (e) => { state.query = e.target.value; state.cursor = -1; render(); });
@@ -469,20 +461,23 @@ async function refresh(force) {
   }
 }
 
+function cmd(who, text) {
+  return h("div", { class: "cmd" }, who ? h("span", { class: "who" }, who) : null, h("code", { title: text }, text),
+    h("button", { class: "icon-btn", title: "Copy", "aria-label": `Copy ${text}`, onclick: () => copyText(text, "command") }, icon("copy")));
+}
+
 function signedOut() {
   render();
   $("list").replaceChildren(h("div", { class: "empty" },
-    h("div", { class: "big" }, "Connect your accounts"),
-    h("p", {}, "Sign in with the CLIs you already use. Then press Refresh."),
-    h("div", { class: "acct", style: { "text-align": "left" } }, h("div", { class: "head" }, h("span", { class: "src github" }, "GH"), "GitHub"), h("div", { class: "sub" }, h("code", {}, "gh auth login"))),
-    h("div", { class: "acct", style: { "text-align": "left" } }, h("div", { class: "head" }, h("span", { class: "src ado" }, "ADO"), "Azure DevOps"), h("div", { class: "sub" }, h("code", {}, "az login --allow-no-subscriptions"))),
-    h("button", { class: "btn", style: { margin: "8px auto 0" }, onclick: () => refresh(true) }, "Refresh")));
-  $("summary").replaceChildren();
+    h("div", { class: "big" }, "Sign in to get started"),
+    "Run these in a terminal, then refresh.",
+    h("div", { class: "cmds" }, cmd("GitHub", "gh auth login"), cmd("Azure DevOps", "az login --allow-no-subscriptions")),
+    h("button", { class: "btn accent", onclick: () => refresh(true) }, "Refresh")));
 }
 
 function sendBadge() {
-  const n = (state.data?.prs || []).filter((p) => p.role === "author" ? bucketOf(p) === "action" : ["todo", "rereview"].includes(bucketOf(p))).length;
-  send({ type: "badge", count: n });
+  const count = (state.data?.prs || []).filter((p) => p.role === "author" ? bucketOf(p) === "action" : ["todo", "rereview"].includes(bucketOf(p))).length;
+  send({ type: "badge", count });
 }
 
 let lastShown = 0;
