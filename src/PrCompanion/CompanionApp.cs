@@ -20,13 +20,13 @@ internal static class CompanionApp
 {
     public static void Run(AppInfo app, Action<PopupForm> configure)
     {
-        var launchPoint = Cursor.Position;
         using var mutex = new Mutex(true, $@"Local\{app.Id}", out var first);
         using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\{app.Id}.Show");
         if (!first) { showSignal.Set(); return; }
         // Lets dev scripts and a future updater close the app cleanly so WebView2 releases its data folder.
         using var exitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\{app.Id}.Exit");
         ApplicationConfiguration.Initialize();
+        var launchPoint = Cursor.Position;
         var background = Environment.GetCommandLineArgs().Contains("--background");
         AppLog.Write("app.start", new { version = Application.ProductVersion, directory = AppContext.BaseDirectory });
         Application.Run(new TrayContext(app, configure, showSignal, exitSignal, background ? null : launchPoint));

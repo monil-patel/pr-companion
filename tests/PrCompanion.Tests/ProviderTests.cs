@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Text.Json;
 using PrCompanion;
 using Xunit;
@@ -129,6 +130,38 @@ public sealed class ProviderTests
     {
         Assert.True(Cli.IsAvailable("cmd"));
         Assert.False(Cli.IsAvailable("pr-companion-nonexistent-cli-xyz"));
+    }
+
+    [Fact]
+    public void PopupBoundsScaleToTargetMonitorDpiAndClampToWorkArea()
+    {
+        var hiDpiBounds = new Rectangle(-2496, 0, 2496, 1664);
+        var hiDpiWork = new Rectangle(-2496, 0, 2496, 1592);
+        var onHiDpi = PopupForm.CalculatePopupBounds(hiDpiBounds, hiDpiWork, 144, new Point(-1200, 1620));
+        Assert.Equal(570, onHiDpi.Width);
+        Assert.Equal(960, onHiDpi.Height);
+        Assert.Equal(-1200 - 285, onHiDpi.X);
+        Assert.Equal(1592 - 960 - 12, onHiDpi.Y);
+
+        var stdBounds = new Rectangle(0, 0, 3440, 1440);
+        var stdWork = new Rectangle(0, 0, 3440, 1392);
+        var onStd = PopupForm.CalculatePopupBounds(stdBounds, stdWork, 96, new Point(3420, 1410));
+        Assert.Equal(380, onStd.Width);
+        Assert.Equal(640, onStd.Height);
+        Assert.Equal(3440 - 380 - 8, onStd.X);
+        Assert.Equal(1392 - 640 - 8, onStd.Y);
+    }
+
+    [Fact]
+    public void PopupBoundsIgnoreStaleAnchorFromAnotherMonitor()
+    {
+        var stdBounds = new Rectangle(0, 0, 3440, 1440);
+        var stdWork = new Rectangle(0, 0, 3440, 1392);
+        var otherMonitorTaskbarPoint = new Point(-1200, 1620);
+
+        Assert.False(PopupForm.IsTaskbarPoint(stdBounds, stdWork, otherMonitorTaskbarPoint));
+        var bounds = PopupForm.CalculatePopupBounds(stdBounds, stdWork, 96, otherMonitorTaskbarPoint);
+        Assert.Equal(new Rectangle(3440 - 380 - 8, 1392 - 640 - 8, 380, 640), bounds);
     }
 
     [Fact]

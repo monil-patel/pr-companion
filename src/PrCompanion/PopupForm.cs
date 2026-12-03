@@ -19,6 +19,7 @@ internal sealed class PopupForm : Form
     private FormWindowState lastState;
     private long lastHidden = long.MinValue;
     private Point? lastAnchor;
+    private string? lastShownScreen;
 
     public Func<string, JsonElement, Task>? AppMessage;
     public event Action<int>? ActionCountChanged;
@@ -33,6 +34,7 @@ internal sealed class PopupForm : Form
         Environment.SetEnvironmentVariable("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", BackColor.ToArgb().ToString("X8"));
         Text = app.Name;
         FormBorderStyle = FormBorderStyle.None;
+        AutoScaleMode = AutoScaleMode.None;
         ShowInTaskbar = true;
         MaximizeBox = false;
         TopMost = true;
@@ -40,6 +42,7 @@ internal sealed class PopupForm : Form
         Icon = app.LoadIcon();
         Controls.Add(view);
         Deactivate += (_, _) => HidePopup();
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
     }
 
     protected override CreateParams CreateParams
@@ -54,6 +57,9 @@ internal sealed class PopupForm : Form
     }
 
     private bool RecentlyHidden => lastHidden != long.MinValue && Environment.TickCount64 - lastHidden < 300;
+
+    private bool RecentlyHiddenOnSameScreen(Point point) =>
+        RecentlyHidden && string.Equals(lastShownScreen, Screen.FromPoint(point).DeviceName, StringComparison.OrdinalIgnoreCase);
 
     public async Task InitAsync(CoreWebView2Environment env)
     {
@@ -89,6 +95,8 @@ internal sealed class PopupForm : Form
 
         var corner = 2;
         DwmSetWindowAttribute(Handle, 33, ref corner, sizeof(int));
+        var disableTransitions = 1;
+        DwmSetWindowAttribute(Handle, 3, ref disableTransitions, sizeof(int));
         RegisterHotKey(Handle, HotkeyId, 0x0001 | 0x0002 | 0x4000, (uint)app.Hotkey);
         ready = true;
     }
@@ -108,43 +116,61 @@ internal sealed class PopupForm : Form
 
     public void Toggle()
     {
+        var cursor = Cursor.Position;
         if (IsOpen) HidePopup();
-        else if (!RecentlyHidden) ShowPopup(Cursor.Position);
+        else if (!RecentlyHiddenOnSameScreen(cursor)) ShowPopup(cursor);
+    }
+
+    internal static bool IsTaskbarPoint(Rectangle screenBounds, Rectangle workingArea, Point point) =>
+        screenBounds.Contains(point) && !workingArea.Contains(point);
+
+    internal static Rectangle CalculatePopupBounds(Rectangle screenBounds, Rectangle workingArea, int dpi, Point? anchor)
+    {
+        var scale = (dpi > 0 ? dpi : 96) / 96.0;
+        var margin = (int)Math.Round(8 * scale);
+        var w = Math.Min((int)Math.Round(380 * scale), Math.Max(1, workingArea.Width - margin * 2));
+        var h = Math.Min((int)Math.Round(640 * scale), Math.Max(1, workingArea.Height - margin * 2));
+        var x = workingArea.Left > screenBounds.Left ? workingArea.Left + margin : workingArea.Right - w - margin;
+        var y = workingArea.Top > screenBounds.Top ? workingArea.Top + margin : workingArea.Bottom - h - margin;
+        if (anchor is { } p && IsTaskbarPoint(screenBounds, workingArea, p))
+        {
+            if (workingArea.Width == screenBounds.Width)
+                x = Math.Clamp(p.X - w / 2, workingArea.Left + margin, workingArea.Right - w - margin);
+            else
+                y = Math.Clamp(p.Y - h / 2, workingArea.Top + margin, workingArea.Bottom - h - margin);
+        }
+        return new Rectangle(x, y, w, h);
     }
 
     public void ShowPopup(Point? anchor = null)
     {
         ApplyThemeBackground();
-        var screen = Screen.FromPoint(anchor ?? lastAnchor ?? Cursor.Position);
-        var wa = screen.WorkingArea;
-        var scale = DeviceDpi / 96.0;
-        var margin = (int)(8 * scale);
-        var w = Math.Min((int)(380 * scale), Math.Max(1, wa.Width - margin * 2));
-        var h = Math.Min((int)(640 * scale), Math.Max(1, wa.Height - margin * 2));
-        var x = wa.Left > screen.Bounds.Left ? wa.Left + margin : wa.Right - w - margin;
-        var y = wa.Top > screen.Bounds.Top ? wa.Top + margin : wa.Bottom - h - margin;
+        var screen = Screen.FromPoint(anchor ?? Cursor.Position);
         if (anchor is { } pt)
-            lastAnchor = screen.Bounds.Contains(pt) && !wa.Contains(pt) ? pt : null;
-        if (lastAnchor is { } p && screen.Bounds.Contains(p))
-        {
-            if (wa.Width == screen.Bounds.Width) x = Math.Clamp(p.X - w / 2, wa.Left + margin, wa.Right - w - margin);
-            else y = Math.Clamp(p.Y - h / 2, wa.Top + margin, wa.Bottom - h - margin);
-        }
+            lastAnchor = IsTaskbarPoint(screen.Bounds, screen.WorkingArea, pt) ? pt : null;
+        var effectiveAnchor = lastAnchor is { } saved && IsTaskbarPoint(screen.Bounds, screen.WorkingArea, saved)
+            ? saved
+            : (Point?)null;
+        var targetDpi = GetMonitorDpi(screen);
+        var targetBounds = CalculatePopupBounds(screen.Bounds, screen.WorkingArea, targetDpi, effectiveAnchor);
 
-        // DWM cloaking prevents a flash at the old location during restore.
+        // DWM cloaking hides intermediate restore and cross-DPI WM_DPICHANGED resizes.
         Cloak(true);
         restoring = true;
         try
         {
             if (!Visible) Show();
             if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
-            Bounds = new Rectangle(x, y, w, h);
+            Bounds = targetBounds;
+            // Crossing to a different-DPI monitor triggers WM_DPICHANGED inside SetWindowPos, which resizes to Windows' suggested rect.
+            if (Bounds != targetBounds) Bounds = targetBounds;
         }
         finally
         {
             restoring = false;
             Cloak(false);
         }
+        lastShownScreen = screen.DeviceName;
         Activate();
         view.Focus();
         if (ready) Post(new { type = "shown" });
@@ -236,8 +262,58 @@ internal sealed class PopupForm : Form
     {
         base.OnResize(e);
         if (!restoring && lastState == FormWindowState.Minimized && WindowState == FormWindowState.Normal)
-            BeginInvoke(() => { if (!IsDisposed) ShowPopup(); });
+        {
+            var pt = Cursor.Position;
+            Cloak(true);
+            BeginInvoke(() =>
+            {
+                if (IsDisposed) return;
+                if (RecentlyHiddenOnSameScreen(pt))
+                {
+                    restoring = true;
+                    try { WindowState = FormWindowState.Minimized; }
+                    finally { restoring = false; Cloak(false); }
+                }
+                else
+                {
+                    ShowPopup(pt);
+                }
+            });
+        }
         lastState = WindowState;
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        if (!restoring && IsOpen)
+        {
+            var screen = Screen.FromHandle(Handle);
+            var effectiveAnchor = lastAnchor is { } saved && IsTaskbarPoint(screen.Bounds, screen.WorkingArea, saved)
+                ? saved
+                : (Point?)null;
+            var target = CalculatePopupBounds(screen.Bounds, screen.WorkingArea, e.DeviceDpiNew, effectiveAnchor);
+            if (Bounds != target) Bounds = target;
+        }
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        lastAnchor = null;
+        lastShownScreen = null;
+    }
+
+    private int GetMonitorDpi(Screen screen)
+    {
+        var center = new NativePoint
+        {
+            X = screen.WorkingArea.Left + screen.WorkingArea.Width / 2,
+            Y = screen.WorkingArea.Top + screen.WorkingArea.Height / 2
+        };
+        var monitor = MonitorFromPoint(center, 2);
+        if (monitor != IntPtr.Zero && GetDpiForMonitor(monitor, 0, out var dpiX, out _) == 0 && dpiX > 0)
+            return (int)dpiX;
+        return DeviceDpi > 0 ? DeviceDpi : 96;
     }
 
     protected override void WndProc(ref Message m)
@@ -250,7 +326,8 @@ internal sealed class PopupForm : Form
             if (cmd == ScRestore && WindowState == FormWindowState.Minimized)
             {
                 // A taskbar click first deactivates the popup, then requests restore.
-                if (!RecentlyHidden) ShowPopup(Cursor.Position);
+                var cursor = Cursor.Position;
+                if (!RecentlyHiddenOnSameScreen(cursor)) ShowPopup(cursor);
                 return;
             }
         }
@@ -259,11 +336,17 @@ internal sealed class PopupForm : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         UnregisterHotKey(Handle, HotkeyId);
         base.OnFormClosed(e);
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint { public int X; public int Y; }
+
     [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint vk);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(NativePoint pt, uint dwFlags);
+    [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 }
