@@ -230,26 +230,33 @@ test("renders all-passing and missing status results without hiding unknown stat
   assert.ok(nodes(missing).some((node) => node.children.includes("No status reported")));
 });
 
-test("keeps Copilot available for Azure DevOps and disables VS Code there", () => {
-  const menuContext = vm.createContext({});
+test("exposes browser and copy actions in the row menu", () => {
+  const opened = [], copied = [];
+  const menuContext = vm.createContext({
+    openUrl: (url) => opened.push(url),
+    copyText: (text, what) => copied.push([text, what]),
+    numberOf: (item) => `${item.provider === "github" ? "#" : "!"}${item.number}`,
+  });
   vm.runInContext(
     source.slice(source.indexOf("function prMenuItems("), source.indexOf('$("more").addEventListener')),
     menuContext,
   );
-  const labels = (item) =>
-    Object.fromEntries(
-      vm
-        .runInContext(
-          "prMenuItems",
-          menuContext,
-        )(item)
-        .filter((entry) => entry !== "-")
-        .map((entry) => [entry.label, entry]),
-    );
-  const ado = labels(renderedPr({ provider: "ado" }));
-  assert.equal(ado["Open in VS Code"].disabled, true);
-  assert.notEqual(ado["Open in GitHub Copilot"].disabled, true);
-  const github = labels(renderedPr());
-  assert.equal(github["Open in VS Code"].disabled, false);
-  assert.notEqual(github["Open in GitHub Copilot"].disabled, true);
+  const item = renderedPr({
+    repoUrl: "https://github.com/acme/app",
+    checksUrl: "https://github.com/acme/app/pull/42/checks",
+    head: "feature/pr-42",
+    title: "Fix bug",
+  });
+  const items = vm.runInContext("prMenuItems", menuContext)(item).filter((entry) => entry !== "-");
+  assert.deepEqual(
+    Array.from(items, (entry) => entry.label),
+    ["Open in browser", "Open checks", "Open repository", "Copy link", "Copy branch name", "Copy as Markdown"],
+  );
+  for (const entry of items) entry.run();
+  assert.deepEqual(opened, [item.url, item.checksUrl, item.repoUrl]);
+  assert.deepEqual(copied, [
+    [item.url, "link"],
+    [item.head, "branch name"],
+    [`[acme/app#42: Fix bug](${item.url})`, "Markdown link"],
+  ]);
 });

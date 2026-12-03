@@ -1,46 +1,44 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Win32;
 
 namespace PrCompanion;
 
+// Borderless taskbar flyout adapted from Open Calendar Companion.
 internal sealed class PopupForm : Form
 {
-    private const string Origin = "https://app.prcompanion.local/";
-    private const int WmSysCommand = 0x0112, ScMinimize = 0xF020, ScRestore = 0xF120;
-    private readonly WebView2 web = new() { Dock = DockStyle.Fill };
-    private readonly SettingsStore store = new();
-    private readonly AppSettings settings;
-    private readonly GitHubProvider github = new();
-    private readonly AzureDevOpsProvider ado = new();
-    private readonly SemaphoreSlim operationLock = new(1, 1);
+    private const int HotkeyId = 1, WmHotkey = 0x0312, WmSysCommand = 0x0112, ScMinimize = 0xF020, ScRestore = 0xF120;
+    private readonly WebView2 view = new() { Dock = DockStyle.Fill };
+    private readonly AppInfo app;
+    private readonly string origin;
     private bool ready;
     private bool restoring;
     private FormWindowState lastState;
     private long lastHidden = long.MinValue;
     private Point? lastAnchor;
+
+    public Func<string, JsonElement, Task>? AppMessage;
     public event Action<int>? ActionCountChanged;
     public bool IsOpen => Visible && WindowState != FormWindowState.Minimized;
 
-    public PopupForm()
+    public PopupForm(AppInfo app)
     {
-        settings = store.Load();
+        this.app = app;
+        origin = $"https://{app.VirtualHost}/";
         ApplyThemeBackground();
         // WebView2 needs its initial color before the browser process starts to avoid a white first frame.
         Environment.SetEnvironmentVariable("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", BackColor.ToArgb().ToString("X8"));
-        Text = "PR Companion";
+        Text = app.Name;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = true;
         MaximizeBox = false;
-        StartPosition = FormStartPosition.Manual;
-        Size = new Size(380, 640);
         TopMost = true;
-        Controls.Add(web);
-        Shown += async (_, _) => await InitializeWebViewAsync();
+        StartPosition = FormStartPosition.Manual;
+        Icon = app.LoadIcon();
+        Controls.Add(view);
         Deactivate += (_, _) => HidePopup();
     }
 
@@ -48,14 +46,65 @@ internal sealed class PopupForm : Form
     {
         get
         {
-            var parameters = base.CreateParams;
+            var cp = base.CreateParams;
             // Borderless windows need WS_MINIMIZEBOX and WS_SYSMENU for taskbar minimize and restore.
-            parameters.Style |= 0x00020000 | 0x00080000;
-            return parameters;
+            cp.Style |= 0x00020000 | 0x00080000;
+            return cp;
         }
     }
 
     private bool RecentlyHidden => lastHidden != long.MinValue && Environment.TickCount64 - lastHidden < 300;
+
+    public async Task InitAsync(CoreWebView2Environment env)
+    {
+        Opacity = 0;
+        Location = new Point(-20000, -20000);
+        Size = new Size(380, 640);
+        Show();
+        await view.EnsureCoreWebView2Async(env);
+        var cw = view.CoreWebView2;
+        cw.AddWebResourceRequestedFilter($"{origin}*", CoreWebView2WebResourceContext.All);
+        cw.WebResourceRequested += (_, e) => e.Response = ServeEmbedded(env, app, e.Request.Uri);
+        cw.Settings.AreDefaultContextMenusEnabled = false;
+        cw.Settings.IsStatusBarEnabled = false;
+        cw.Settings.AreDevToolsEnabled = Debugger.IsAttached;
+        cw.Settings.IsZoomControlEnabled = false;
+        cw.NavigationCompleted += (_, e) =>
+            AppLog.Write("webview.navigation", new { e.IsSuccess, status = e.WebErrorStatus.ToString() });
+        cw.ProcessFailed += (_, e) =>
+            AppLog.Write("webview.process.error", new { kind = e.ProcessFailedKind.ToString() });
+        cw.NavigationStarting += (_, e) =>
+        {
+            if (!e.Uri.StartsWith(origin, StringComparison.OrdinalIgnoreCase))
+            {
+                e.Cancel = true;
+                OpenUrl(e.Uri);
+            }
+        };
+        cw.NewWindowRequested += (_, e) => { e.Handled = true; OpenUrl(e.Uri); };
+        cw.WebMessageReceived += OnMessage;
+        cw.Navigate($"{origin}index.html");
+        WindowState = FormWindowState.Minimized;
+        Opacity = 1;
+
+        var corner = 2;
+        DwmSetWindowAttribute(Handle, 33, ref corner, sizeof(int));
+        RegisterHotKey(Handle, HotkeyId, 0x0001 | 0x0002 | 0x4000, (uint)app.Hotkey);
+        ready = true;
+    }
+
+    internal static CoreWebView2WebResourceResponse ServeEmbedded(CoreWebView2Environment env, AppInfo app, string url)
+    {
+        var path = new Uri(url).AbsolutePath.TrimStart('/');
+        var stream = app.Resources.GetManifestResourceStream("wwwroot/" + path);
+        if (stream is null) return env.CreateWebResourceResponse(null, 404, "Not Found", "");
+        var type = Path.GetExtension(path) switch
+        {
+            ".html" => "text/html", ".css" => "text/css", ".js" => "text/javascript",
+            ".svg" => "image/svg+xml", ".png" => "image/png", _ => "application/octet-stream"
+        };
+        return env.CreateWebResourceResponse(stream, 200, "OK", $"Content-Type: {type}; charset=utf-8");
+    }
 
     public void Toggle()
     {
@@ -67,48 +116,38 @@ internal sealed class PopupForm : Form
     {
         ApplyThemeBackground();
         var screen = Screen.FromPoint(anchor ?? lastAnchor ?? Cursor.Position);
-        var area = screen.WorkingArea;
+        var wa = screen.WorkingArea;
         var scale = DeviceDpi / 96.0;
         var margin = (int)(8 * scale);
-        var width = Math.Min((int)(380 * scale), Math.Max(1, area.Width - margin * 2));
-        var height = Math.Min((int)(640 * scale), Math.Max(1, area.Height - margin * 2));
-        var x = area.Left > screen.Bounds.Left ? area.Left + margin : area.Right - width - margin;
-        var y = area.Top > screen.Bounds.Top ? area.Top + margin : area.Bottom - height - margin;
-        if (anchor is { } point)
-            lastAnchor = screen.Bounds.Contains(point) && !area.Contains(point) ? point : null;
-        if (lastAnchor is { } taskbarPoint && screen.Bounds.Contains(taskbarPoint))
+        var w = Math.Min((int)(380 * scale), Math.Max(1, wa.Width - margin * 2));
+        var h = Math.Min((int)(640 * scale), Math.Max(1, wa.Height - margin * 2));
+        var x = wa.Left > screen.Bounds.Left ? wa.Left + margin : wa.Right - w - margin;
+        var y = wa.Top > screen.Bounds.Top ? wa.Top + margin : wa.Bottom - h - margin;
+        if (anchor is { } pt)
+            lastAnchor = screen.Bounds.Contains(pt) && !wa.Contains(pt) ? pt : null;
+        if (lastAnchor is { } p && screen.Bounds.Contains(p))
         {
-            if (area.Width == screen.Bounds.Width)
-                x = Math.Clamp(taskbarPoint.X - width / 2, area.Left + margin, area.Right - width - margin);
-            else
-                y = Math.Clamp(taskbarPoint.Y - height / 2, area.Top + margin, area.Bottom - height - margin);
+            if (wa.Width == screen.Bounds.Width) x = Math.Clamp(p.X - w / 2, wa.Left + margin, wa.Right - w - margin);
+            else y = Math.Clamp(p.Y - h / 2, wa.Top + margin, wa.Bottom - h - margin);
         }
 
-        SetCloaked(true);
+        // DWM cloaking prevents a flash at the old location during restore.
+        Cloak(true);
         restoring = true;
         try
         {
             if (!Visible) Show();
             if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
-            Bounds = new Rectangle(x, y, width, height);
+            Bounds = new Rectangle(x, y, w, h);
         }
         finally
         {
             restoring = false;
-            SetCloaked(false);
+            Cloak(false);
         }
         Activate();
-        web.Focus();
-        NotifyShown();
-    }
-
-    private void ApplyThemeBackground()
-    {
-        using var theme = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-        var dark = theme?.GetValue("AppsUseLightTheme") is int value && value == 0;
-        var surface = dark ? Color.FromArgb(44, 44, 44) : Color.FromArgb(249, 249, 249);
-        BackColor = surface;
-        web.DefaultBackgroundColor = surface;
+        view.Focus();
+        if (ready) Post(new { type = "shown" });
     }
 
     public void HidePopup()
@@ -118,230 +157,113 @@ internal sealed class PopupForm : Form
         lastHidden = Environment.TickCount64;
     }
 
-    private void SetCloaked(bool cloaked)
+    public void RequestRefresh()
     {
-        var value = cloaked ? 1 : 0;
-        // DWM cloaking prevents a flash at the old location during restore.
-        DwmSetWindowAttribute(Handle, 13, ref value, sizeof(int));
+        if (ready) Post(new { type = "refresh" });
+    }
+
+    public void Post(object message)
+    {
+        if (view.CoreWebView2 is not null)
+            view.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(message, SettingsStore.JsonOptions));
+    }
+
+    private void ApplyThemeBackground()
+    {
+        using var theme = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+        var dark = theme?.GetValue("AppsUseLightTheme") is int value && value == 0;
+        var surface = dark ? Color.FromArgb(44, 44, 44) : Color.FromArgb(249, 249, 249);
+        BackColor = surface;
+        view.DefaultBackgroundColor = surface;
+    }
+
+    private void Cloak(bool on)
+    {
+        var v = on ? 1 : 0;
+        DwmSetWindowAttribute(Handle, 13, ref v, sizeof(int));
+    }
+
+    private async void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        if (!e.Source.StartsWith(origin, StringComparison.OrdinalIgnoreCase)) return;
+        int? id = null;
+        string? type = null;
+        var elapsed = Stopwatch.StartNew();
+        try
+        {
+            using var doc = JsonDocument.Parse(e.WebMessageAsJson);
+            var m = doc.RootElement;
+            if (m.TryGetProperty("id", out var idEl) && idEl.TryGetInt32(out var num)) id = num;
+            type = m.Text("type");
+            switch (type)
+            {
+                case "clientReady": AppLog.Write("client.ready", new { demo = m.Flag("demo") }); return;
+                case "clientError":
+                    var err = m.Text("message");
+                    AppLog.Write("client.error", new { message = err[..Math.Min(err.Length, 2000)] });
+                    return;
+                case "open": OpenUrl(m.Text("url")); return;
+                case "copy":
+                    var text = m.Text("text");
+                    if (text.Length > 0) Clipboard.SetText(text);
+                    Post(new { type = "data", id });
+                    return;
+                case "badge": ActionCountChanged?.Invoke(Math.Clamp(m.Number("count"), 0, 9999)); return;
+                case "hide": HidePopup(); return;
+                default:
+                    if (AppMessage is null) throw new InvalidOperationException("Unknown app request.");
+                    AppLog.Write("request.start", new { id, type });
+                    await AppMessage(type, m.Clone());
+                    AppLog.Write("request.complete", new { id, type, elapsedMs = elapsed.ElapsedMilliseconds });
+                    return;
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write("request.error", new { id, type, elapsedMs = elapsed.ElapsedMilliseconds, error = ex.ToString() });
+            Post(new { type = "error", id, message = ex.Message });
+        }
+    }
+
+    public static void OpenUrl(string value)
+    {
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+            throw new InvalidOperationException("Only HTTPS links can be opened.");
+        Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
     }
 
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
         if (!restoring && lastState == FormWindowState.Minimized && WindowState == FormWindowState.Normal)
-            BeginInvoke((Action)(() => { if (!IsDisposed) ShowPopup(); }));
+            BeginInvoke(() => { if (!IsDisposed) ShowPopup(); });
         lastState = WindowState;
     }
 
-    protected override void WndProc(ref Message message)
+    protected override void WndProc(ref Message m)
     {
-        if (message.Msg == WmSysCommand)
+        if (m.Msg == WmHotkey && m.WParam == HotkeyId) { if (IsOpen) HidePopup(); else ShowPopup(); return; }
+        if (m.Msg == WmSysCommand)
         {
-            var command = (int)message.WParam & 0xFFF0;
-            if (command == ScMinimize) { HidePopup(); return; }
-            if (command == ScRestore && WindowState == FormWindowState.Minimized)
+            var cmd = (int)m.WParam & 0xFFF0;
+            if (cmd == ScMinimize) { HidePopup(); return; }
+            if (cmd == ScRestore && WindowState == FormWindowState.Minimized)
             {
                 // A taskbar click first deactivates the popup, then requests restore.
                 if (!RecentlyHidden) ShowPopup(Cursor.Position);
                 return;
             }
         }
-        base.WndProc(ref message);
+        base.WndProc(ref m);
     }
 
-    private async Task InitializeWebViewAsync()
+    protected override void OnFormClosed(FormClosedEventArgs e)
     {
-        if (ready) return;
-        try
-        {
-            var dataPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PrCompanion", "WebView2");
-            var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: dataPath);
-            await web.EnsureCoreWebView2Async(environment);
-            var cornerPreference = 2;
-            DwmSetWindowAttribute(Handle, 33, ref cornerPreference, sizeof(int));
-            web.CoreWebView2.SetVirtualHostNameToFolderMapping("app.prcompanion.local", Path.Combine(AppContext.BaseDirectory, "wwwroot"), CoreWebView2HostResourceAccessKind.DenyCors);
-            web.CoreWebView2.Settings.AreDevToolsEnabled = false;
-            web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
-            web.CoreWebView2.NavigationStarting += (_, e) =>
-            {
-                if (!e.Uri.StartsWith(Origin, StringComparison.OrdinalIgnoreCase)) e.Cancel = true;
-            };
-            web.CoreWebView2.NewWindowRequested += (_, e) =>
-            {
-                e.Handled = true;
-                try { OpenUrl(e.Uri); }
-                catch (Exception ex) { Post(new { type = "error", message = ex.Message }); }
-            };
-            web.CoreWebView2.WebMessageReceived += async (_, e) => await HandleMessageAsync(e);
-            web.CoreWebView2.Navigate(Origin + "index.html");
-            ready = true;
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show($"The app could not start WebView2. {ex.Message}", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
+        UnregisterHotKey(Handle, HotkeyId);
+        base.OnFormClosed(e);
     }
 
-    public void NotifyShown()
-    {
-        if (ready) Post(new { type = "shown" });
-    }
-
-    private async Task HandleMessageAsync(CoreWebView2WebMessageReceivedEventArgs e)
-    {
-        if (!e.Source.StartsWith(Origin, StringComparison.OrdinalIgnoreCase)) return;
-        int? id = null;
-        var locked = false;
-        try
-        {
-            using var doc = JsonDocument.Parse(e.WebMessageAsJson);
-            var message = doc.RootElement;
-            if (message.TryGetProperty("id", out var messageId) && messageId.TryGetInt32(out var number)) id = number;
-            var type = message.Text("type");
-            if (type is "load" or "toggleAccount" or "addOrganization" or "removeOrganization")
-            {
-                await operationLock.WaitAsync();
-                locked = true;
-            }
-            switch (type)
-            {
-                case "load":
-                    var results = await Task.WhenAll(github.LoadAsync(settings), ado.LoadAsync(settings));
-                    Post(new
-                    {
-                        type = "data",
-                        id,
-                        prs = results.SelectMany(r => r.PullRequests),
-                        accounts = results.SelectMany(r => r.Accounts),
-                        providers = new { github = results[0].State, ado = results[1].State }
-                    });
-                    break;
-                case "toggleAccount":
-                    ToggleAccount(message.Text("accountId"), message.Flag("enabled"));
-                    Post(new { type = "ack", id });
-                    break;
-                case "addOrganization":
-                    AddOrganization(message.Text("name"), message.Text("tenant"));
-                    Post(new { type = "ack", id });
-                    break;
-                case "removeOrganization":
-                    RemoveOrganization(message.Text("name"));
-                    Post(new { type = "ack", id });
-                    break;
-                case "open":
-                    OpenUrl(message.Text("url"));
-                    break;
-                case "openPullRequestApp":
-                    var copied = OpenPullRequestApp(message.Text("app"), message.Text("url"));
-                    Post(new { type = "ack", id, copied });
-                    break;
-                case "copy":
-                    Clipboard.SetText(message.Text("text"));
-                    Post(new { type = "ack", id });
-                    break;
-                case "badge":
-                    ActionCountChanged?.Invoke(Math.Clamp(message.Number("count"), 0, 9999));
-                    break;
-                case "hide":
-                    HidePopup();
-                    break;
-                default:
-                    throw new InvalidOperationException("Unknown app request.");
-            }
-        }
-        catch (Exception ex)
-        {
-            Post(new { type = "error", id, message = ex.Message });
-        }
-        finally
-        {
-            if (locked) operationLock.Release();
-        }
-    }
-
-    private void ToggleAccount(string id, bool enabled)
-    {
-        MutateSettings(() =>
-        {
-            if (id.StartsWith("github:", StringComparison.OrdinalIgnoreCase))
-            {
-                settings.DisabledAccounts.RemoveAll(s => s.Equals(id, StringComparison.OrdinalIgnoreCase));
-                if (!enabled) settings.DisabledAccounts.Add(id);
-            }
-            else if (id.StartsWith("ado:", StringComparison.OrdinalIgnoreCase))
-            {
-                var org = settings.Organizations.Find(o => $"ado:{o.Name}".Equals(id, StringComparison.OrdinalIgnoreCase))
-                    ?? throw new InvalidOperationException("Azure DevOps organization was not found.");
-                org.Enabled = enabled;
-            }
-            else throw new InvalidOperationException("Account was not found.");
-        });
-    }
-
-    private void AddOrganization(string name, string tenant)
-    {
-        name = name.Trim();
-        tenant = tenant.Trim();
-        if (!Regex.IsMatch(name, @"^[A-Za-z0-9][A-Za-z0-9-]{0,49}$"))
-            throw new InvalidOperationException("Enter a valid Azure DevOps organization name.");
-        if (tenant.Length > 0 && !Regex.IsMatch(tenant, @"^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$"))
-            throw new InvalidOperationException("Enter a valid Azure tenant ID or domain.");
-        if (settings.Organizations.Any(o => o.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidOperationException("This organization is already in Settings.");
-        MutateSettings(() => settings.Organizations.Add(new AdoOrganization { Name = name, Tenant = tenant.Length > 0 ? tenant : null }));
-    }
-
-    private void RemoveOrganization(string name)
-    {
-        MutateSettings(() =>
-        {
-            if (settings.Organizations.RemoveAll(o => o.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) == 0)
-                throw new InvalidOperationException("Azure DevOps organization was not found.");
-        });
-    }
-
-    private void MutateSettings(Action change)
-    {
-        var saved = JsonSerializer.Serialize(settings, SettingsStore.JsonOptions);
-        try
-        {
-            change();
-            store.Save(settings);
-        }
-        catch
-        {
-            var old = JsonSerializer.Deserialize<AppSettings>(saved, SettingsStore.JsonOptions)!;
-            settings.DisabledAccounts = old.DisabledAccounts;
-            settings.Organizations = old.Organizations;
-            throw;
-        }
-    }
-
-    private static void OpenUrl(string value)
-    {
-        if (!Uri.TryCreate(value, UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttps)
-            throw new InvalidOperationException("Only HTTPS links can be opened.");
-        Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true });
-    }
-
-    private static bool OpenPullRequestApp(string app, string value)
-    {
-        if (app == "vscode" && !HasProtocolHandler("vscode"))
-            throw new InvalidOperationException("Install VS Code and its GitHub Pull Requests extension to open this pull request.");
-        var launch = PullRequestAppLinks.Create(app, value, HasProtocolHandler("ghapp"));
-        if (launch.CopyText is not null) Clipboard.SetText(launch.CopyText);
-        Process.Start(new ProcessStartInfo(launch.Link.AbsoluteUri) { UseShellExecute = true });
-        return launch.CopyText is not null;
-    }
-
-    private static bool HasProtocolHandler(string scheme)
-    {
-        using var handler = Registry.ClassesRoot.OpenSubKey($@"{scheme}\shell\open\command");
-        return handler is not null;
-    }
-
-    private void Post(object message) => web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(message, SettingsStore.JsonOptions));
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr handle, int attribute, ref int value, int size);
+    [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint vk);
+    [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 }

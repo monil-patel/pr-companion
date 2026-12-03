@@ -2,52 +2,28 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta
-      http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
-    />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" />
     <title>PR Companion</title>
     <link rel="stylesheet" href="app.css" />
   </head>
   <body>
-    <!--
-  THESIS: A Windows 11 taskbar flyout, not a web dashboard. It refuses summary tiles, colored badges, and per-row buttons.
-  OWN-WORLD: WinUI 3 Fluent. Segoe UI Variable, flyout surface with 8px corners and a 1px stroke, subtle-fill list rows, SelectorBar, InfoBar, MenuFlyout, ToggleSwitch. Neutral palette and system accent. Semantic color appears only on status glyphs.
-  STORY: Glance at your open pull requests, see what needs you, and click a row to open it in the browser.
-  FIRST VIEWPORT: Title and two icon buttons. Search. A grouped list of two-line rows.
-  FORM: The category standard, at the craft level of the Windows 11 Calendar and Quick Settings flyouts.
-  -->
     <div id="app" class="app">
       <header class="top">
         <h1 class="title">My pull requests</h1>
         <button id="refresh" class="icon-btn" title="Refresh (R)" aria-label="Refresh">
-          <svg viewBox="0 0 20 20">
-            <path
-              d="M10 3.5a6.5 6.5 0 0 1 5.6 3.2V4.5a.5.5 0 0 1 1 0v3.75a.5.5 0 0 1-.5.5h-3.75a.5.5 0 0 1 0-1h2.4A5.5 5.5 0 1 0 15.5 10a.5.5 0 0 1 1 0A6.5 6.5 0 1 1 10 3.5Z"
-            />
-          </svg>
+          <svg viewBox="0 0 20 20"><path d="M10 3.5a6.5 6.5 0 0 1 5.6 3.2V4.5a.5.5 0 0 1 1 0v3.75a.5.5 0 0 1-.5.5h-3.75a.5.5 0 0 1 0-1h2.4A5.5 5.5 0 1 0 15.5 10a.5.5 0 0 1 1 0A6.5 6.5 0 1 1 10 3.5Z" /></svg>
         </button>
         <button id="more" class="icon-btn" title="More options" aria-label="More options" aria-haspopup="menu">
-          <svg viewBox="0 0 20 20">
-            <circle cx="4.5" cy="10" r="1.1" />
-            <circle cx="10" cy="10" r="1.1" />
-            <circle cx="15.5" cy="10" r="1.1" />
-          </svg>
+          <svg viewBox="0 0 20 20"><circle cx="4.5" cy="10" r="1.1" /><circle cx="10" cy="10" r="1.1" /><circle cx="15.5" cy="10" r="1.1" /></svg>
         </button>
       </header>
 
       <div class="filters">
         <div class="search">
           <input id="search" type="search" placeholder="Search" aria-label="Search pull requests" autocomplete="off" />
-          <svg viewBox="0 0 20 20" aria-hidden="true">
-            <path
-              d="M8.5 3a5.5 5.5 0 0 1 4.38 8.83l4.15 4.15a.75.75 0 0 1-1.06 1.06l-4.15-4.15A5.5 5.5 0 1 1 8.5 3Zm0 1.5a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"
-            />
-          </svg>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8.5 3a5.5 5.5 0 0 1 4.38 8.83l4.15 4.15a.75.75 0 0 1-1.06 1.06l-4.15-4.15A5.5 5.5 0 1 1 8.5 3Zm0 1.5a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z" /></svg>
         </div>
-        <select id="repo-filter" aria-label="Filter by repository">
-          <option value="">All repositories</option>
-        </select>
+        <select id="repo-filter" aria-label="Filter by repository"><option value="">All repositories</option></select>
       </div>
 
       <div id="banner" class="infobar" role="status" hidden></div>

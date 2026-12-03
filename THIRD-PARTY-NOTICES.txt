@@ -1,8 +1,8 @@
 Open Calendar Companion
 https://github.com/shanselman/opencalendarcompanion
 
-The taskbar popup and single-instance activation code in PopupForm.cs,
-Program.cs, and TrayApplication.cs adapt the upstream Windows host.
+The taskbar popup and single-instance activation code in CompanionApp.cs,
+PopupForm.cs, and Program.cs adapt the upstream Windows host.
 
 MIT License
 
