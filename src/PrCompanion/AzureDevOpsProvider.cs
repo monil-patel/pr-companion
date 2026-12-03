@@ -12,6 +12,28 @@ internal sealed class AzureDevOpsProvider
         var accounts = new List<Account>();
         var errors = new List<string>();
         var staleTimes = new List<DateTimeOffset>();
+        var azAvailable = Cli.IsAvailable("az");
+
+        if (settings.Organizations.Count == 0)
+        {
+            if (!azAvailable)
+                return new ProviderResult(prs, accounts, new ProviderState(true, "Azure CLI (az) is not installed.", "winget install Microsoft.AzureCLI", null, "not_installed"));
+            try
+            {
+                var probe = await Cli.RunAsync("az", "account", "get-access-token", "--resource", "499b84ac-1321-427f-aa17-267ca6975798", "--query", "expiresOn", "--output", "tsv");
+                return new ProviderResult(prs, accounts, string.IsNullOrWhiteSpace(probe)
+                    ? new ProviderState(true, "Azure CLI is not signed in.", "az login --allow-no-subscriptions", null, "signed_out")
+                    : new ProviderState(true, "No Azure DevOps organizations added yet.", null, null, "no_orgs"));
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception or ArgumentException)
+            {
+                return new ProviderResult(prs, accounts, new ProviderState(true, "Azure CLI is not signed in.", "az login --allow-no-subscriptions", null, "signed_out"));
+            }
+        }
+
+        if (!azAvailable)
+            return new ProviderResult(prs, accounts, new ProviderState(false, "Azure CLI (az) is not installed.", "winget install Microsoft.AzureCLI", null, "not_installed"));
+
         foreach (var org in settings.Organizations)
         {
             var id = $"ado:{org.Name}";
@@ -32,12 +54,12 @@ internal sealed class AzureDevOpsProvider
                 prs.AddRange(result);
                 if (policyErrors.Count > 0) errors.Add($"{org.Name}: Policy data is unavailable for {policyErrors.Count} pull request(s). {policyErrors[0]}");
                 accounts.Add(new Account(id, "ado", org.Name, policyErrors.Count == 0, true,
-                    policyErrors.Count == 0 ? scope : "Some policy data is unavailable.", policyErrors.Count > 0 ? "az login" : null));
+                    policyErrors.Count == 0 ? scope : "Some policy data is unavailable.", policyErrors.Count > 0 ? "az login --allow-no-subscriptions" : null));
             }
             catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception or JsonException or ArgumentException)
             {
                 errors.Add($"{org.Name}: {ex.Message}");
-                accounts.Add(new Account(id, "ado", org.Name, false, true, ex.Message, "az login"));
+                accounts.Add(new Account(id, "ado", org.Name, false, true, ex.Message, "az login --allow-no-subscriptions"));
                 if (cache.TryGetValue(id, out var saved))
                 {
                     prs.AddRange(saved.PullRequests);
@@ -46,9 +68,9 @@ internal sealed class AzureDevOpsProvider
             }
         }
         return new ProviderResult(prs, accounts, errors.Count == 0
-            ? new ProviderState(true)
-            : new ProviderState(false, string.Join(" ", errors), "az login",
-                staleTimes.Count > 0 ? staleTimes.Min() : null));
+            ? new ProviderState(true, Status: "ready")
+            : new ProviderState(false, string.Join(" ", errors), "az login --allow-no-subscriptions",
+                staleTimes.Count > 0 ? staleTimes.Min() : null, "error"));
     }
 
     private static async Task<(List<PullRequest> PullRequests, List<string> Errors)> FetchAsync(AdoOrganization org, string token)

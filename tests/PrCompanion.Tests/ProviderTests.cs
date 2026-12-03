@@ -125,6 +125,13 @@ public sealed class ProviderTests
     }
 
     [Fact]
+    public void CliAvailabilityDetectsSystemAndMissingExecutables()
+    {
+        Assert.True(Cli.IsAvailable("cmd"));
+        Assert.False(Cli.IsAvailable("pr-companion-nonexistent-cli-xyz"));
+    }
+
+    [Fact]
     public async Task GitHubLiveSmokeTestWhenRequested()
     {
         if (Environment.GetEnvironmentVariable("PR_COMPANION_TEST_GITHUB_LIVE") != "1") return;

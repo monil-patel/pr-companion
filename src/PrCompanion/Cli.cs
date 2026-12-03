@@ -4,6 +4,22 @@ namespace PrCompanion;
 
 internal static class Cli
 {
+    public static bool IsAvailable(string executable)
+    {
+        var path = Environment.GetEnvironmentVariable("PATH") ?? "";
+        var extensions = (Environment.GetEnvironmentVariable("PATHEXT") ?? ".EXE;.CMD;.BAT")
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var dir in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var trimmed = dir.Trim('"');
+            if (trimmed.Length == 0) continue;
+            if (File.Exists(Path.Combine(trimmed, executable))) return true;
+            foreach (var ext in extensions)
+                if (File.Exists(Path.Combine(trimmed, executable + ext))) return true;
+        }
+        return false;
+    }
+
     public static async Task<string> RunAsync(string executable, params string[] arguments)
     {
         var isBatch = executable.Equals("az", StringComparison.OrdinalIgnoreCase);

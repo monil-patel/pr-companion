@@ -10,6 +10,9 @@ const end = source.indexOf("// ---------- state ----------", start);
 assert.ok(start >= 0 && end > start, "Status logic must be present");
 const getStatus = vm.runInNewContext(`${source.slice(start, end)}\nstatus;`);
 const getRepositories = vm.runInNewContext(`${source.slice(start, end)}\nrepositoryOptions;`);
+const screenHelpers = vm.runInNewContext(
+  `${source.slice(start, end)}\n({ providerStatus, needsSetup, bannerFailures });`,
+);
 const renderStart = source.indexOf("// ---------- rendering ----------", end);
 assert.ok(renderStart > end, "Repository filtering must be present");
 const filterContext = vm.createContext({
@@ -115,6 +118,7 @@ test("uses green only for a confirmed ready pull request", () => {
 });
 
 const openedUrls = [];
+const toggledKeys = [];
 const renderContext = vm.createContext({
   h: (tag, props, ...children) => ({
     tag,
@@ -128,7 +132,9 @@ const renderContext = vm.createContext({
   PROVIDER_ICON: {},
   numberOf: (item) => `#${item.number}`,
   ago: () => "now",
+  shortAgo: () => "now",
   openUrl: (url) => openedUrls.push(url),
+  toggle: (key) => toggledKeys.push(key),
   window: { getSelection: () => ({ isCollapsed: true }) },
 });
 vm.runInContext(
@@ -156,20 +162,25 @@ function renderedPr(overrides = {}) {
   });
 }
 
-test("opens row content without intercepting the status or expand buttons", () => {
+test("toggles details on row click and opens the PR from the open button", () => {
   const item = renderedPr();
   renderContext.state.expanded = item.key;
   const row = renderRow(item);
   openedUrls.length = 0;
+  toggledKeys.length = 0;
   row.props.onclick({ target: { closest: () => null } });
+  assert.deepEqual(toggledKeys, [item.key]);
+  assert.deepEqual(openedUrls, []);
+  row.props.onclick({ target: { closest: (sel) => (sel.includes(".detail") ? { className: "detail" } : null) } });
+  assert.equal(toggledKeys.length, 1);
+
+  const openBtn = nodes(row).find((node) => node.tag === "button" && node.props.class === "open-btn");
+  assert.ok(openBtn);
+  let stopped = false;
+  openBtn.props.onclick({ stopPropagation: () => { stopped = true; } });
+  assert.equal(stopped, true);
   assert.deepEqual(openedUrls, [item.url]);
-  row.props.onclick({ target: { closest: () => ({ tagName: "BUTTON" }) } });
-  assert.equal(openedUrls.length, 1);
   assert.equal(nodes(row).filter((node) => node.tag === "button").length, 2);
-  assert.equal(
-    nodes(row).some((node) => node.props.class === "actions"),
-    false,
-  );
 });
 
 test("summarizes successful checks and policies while preserving all other results", () => {
@@ -259,4 +270,77 @@ test("exposes browser and copy actions in the row menu", () => {
     [item.head, "branch name"],
     [`[acme/app#42: Fix bug](${item.url})`, "Markdown link"],
   ]);
+});
+
+test("routes zero-account states to setup and suppresses unconnected provider banners", () => {
+  const signedOut = {
+    accounts: [],
+    providers: {
+      github: { ok: false, status: "signed_out" },
+      ado: { ok: true, status: "not_installed" },
+    },
+  };
+  assert.equal(screenHelpers.needsSetup(signedOut), true);
+  assert.equal(screenHelpers.providerStatus(signedOut, "github"), "signed_out");
+  assert.equal(screenHelpers.providerStatus(signedOut, "ado"), "not_installed");
+  assert.deepEqual([...screenHelpers.bannerFailures(signedOut)], []);
+
+  const githubOnly = {
+    accounts: [{ id: "gh1", provider: "github", ok: true, enabled: true }],
+    providers: {
+      github: { ok: true, status: "ready" },
+      ado: { ok: true, status: "signed_out" },
+    },
+  };
+  assert.equal(screenHelpers.needsSetup(githubOnly), false);
+  assert.deepEqual([...screenHelpers.bannerFailures(githubOnly)], []);
+
+  const adoOnly = {
+    accounts: [{ id: "ado1", provider: "ado", ok: true, enabled: true }],
+    providers: {
+      github: { ok: false, status: "signed_out" },
+      ado: { ok: true, status: "ready" },
+    },
+  };
+  assert.deepEqual([...screenHelpers.bannerFailures(adoOnly)], []);
+
+  const expiredAdo = {
+    accounts: [
+      { id: "gh1", provider: "github", ok: true, enabled: true },
+      { id: "ado1", provider: "ado", ok: false, enabled: true },
+    ],
+    providers: {
+      github: { ok: true, status: "ready" },
+      ado: { ok: false, status: "error", message: "Expired" },
+    },
+  };
+  assert.deepEqual(
+    [...screenHelpers.bannerFailures(expiredAdo)].map(([id]) => id),
+    ["ado"],
+  );
+});
+
+test("shows welcome only when setup is needed and skips it for signed-in users", () => {
+  const renderEnd = source.indexOf("function render()");
+  const store = new Map();
+  const ctx = {
+    demo: false,
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+    },
+    location: { search: "" },
+    URLSearchParams,
+  };
+  const viewCtx = vm.runInNewContext(`${source.slice(start, renderEnd)}\n({ state, activeView });`, ctx);
+
+  assert.equal(viewCtx.state.view, "list");
+  viewCtx.state.data = { accounts: [{ id: "gh1", provider: "github", ok: true, enabled: true }], providers: { github: { ok: true, status: "ready" } } };
+  assert.equal(viewCtx.activeView(), "list");
+
+  viewCtx.state.data = { accounts: [], providers: { github: { ok: false, status: "not_installed" } } };
+  assert.equal(viewCtx.activeView(), "welcome");
+
+  store.set("prc.welcomed", "1");
+  assert.equal(viewCtx.activeView(), "setup");
 });

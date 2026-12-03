@@ -20,20 +20,18 @@ function request(type, payload = {}) {
 
 function load(force) {
   if (!demo) return request("load", { force: !!force });
-  return new Promise((resolve, reject) =>
-    setTimeout(() => (demoState.mode === "signedout" ? reject(new Error("signedout")) : resolve(demoData())), force ? 400 : 120),
-  );
+  return new Promise((resolve) => setTimeout(() => resolve(demoData()), force ? 320 : 120));
 }
 
 const openUrl = (url) => (demo ? window.open(url, "_blank", "noopener") : send({ type: "open", url }));
 
-async function copyText(text, what) {
+async function copyText(text, what, message) {
   try {
     if (demo) {
       if (!navigator.clipboard) throw new Error("Clipboard is unavailable.");
       await navigator.clipboard.writeText(text);
     } else await request("copy", { text });
-    toast(`Copied ${what}`);
+    toast(message || `Copied ${what}`, message ? 3200 : 1800);
   } catch (err) {
     toast(`Could not copy ${what}: ${err.message}`);
   }
@@ -62,6 +60,14 @@ function ago(iso) {
   if (s < 86400) return rtf.format(-Math.round(s / 3600), "hour");
   return rtf.format(-Math.round(s / 86400), "day");
 }
+function shortAgo(iso) {
+  const s = (Date.now() - new Date(iso)) / 1000;
+  if (s < 45) return "now";
+  if (s < 3600) return `${Math.round(s / 60)}m`;
+  if (s < 86400) return `${Math.round(s / 3600)}h`;
+  const d = Math.round(s / 86400);
+  return d < 60 ? `${d}d` : `${Math.floor(d / 30)}mo`;
+}
 
 // Always textContent, never innerHTML, for PR data: titles and branch names are untrusted.
 function h(tag, props, ...kids) {
@@ -83,9 +89,10 @@ const ICONS = {
   pending: "M10 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16Zm0 1a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm-.5 3a.5.5 0 0 1 .5.5V10h2.5a.5.5 0 0 1 0 1h-3a.5.5 0 0 1-.5-.5v-4a.5.5 0 0 1 .5-.5Z",
   unknown: "M10 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16Zm0 1a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm0 10.25a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5ZM10 5.5c1.38 0 2.5 1.04 2.5 2.4 0 .99-.55 1.5-1.07 1.9-.5.38-.93.67-.93 1.2v.25a.5.5 0 0 1-1 0V11c0-1.03.74-1.56 1.25-1.94.47-.36.75-.6.75-1.16 0-.77-.65-1.4-1.5-1.4s-1.5.63-1.5 1.4a.5.5 0 0 1-1 0c0-1.36 1.12-2.4 2.5-2.4Z",
   warn: "M8.68 2.79a1.5 1.5 0 0 1 2.64 0l6.5 12A1.5 1.5 0 0 1 16.5 17h-13a1.5 1.5 0 0 1-1.32-2.21l6.5-12ZM10 6.5a.5.5 0 0 0-.5.5v4.5a.5.5 0 0 0 1 0V7a.5.5 0 0 0-.5-.5Zm0 7a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Z",
-  chevron: "M4.15 7.15a.5.5 0 0 1 .7 0L10 12.29l5.15-5.14a.5.5 0 0 1 .7.7l-5.5 5.5a.5.5 0 0 1-.7 0l-5.5-5.5a.5.5 0 0 1 0-.7Z",
+  open: "M6 4a2 2 0 0 0-2 2v8c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2v-2.5a.5.5 0 0 0-1 0V14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2.5a.5.5 0 0 0 0-1H6Zm5.5 0a.5.5 0 0 0 0 1h2.8l-4.65 4.65a.5.5 0 0 0 .7.7L15 5.71V8.5a.5.5 0 0 0 1 0v-4a.5.5 0 0 0-.5-.5h-4Z",
   copy: "M8 2a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h6a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8ZM7 4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4ZM4 6a2 2 0 0 1 1-1.73V14.5A2.5 2.5 0 0 0 7.5 17h6.23A2 2 0 0 1 12 18H7.5A3.5 3.5 0 0 1 4 14.5V6Z",
   back: "M9.35 4.15a.5.5 0 0 1 0 .7L4.71 9.5H16.5a.5.5 0 0 1 0 1H4.71l4.64 4.65a.5.5 0 0 1-.7.7l-5.5-5.5a.5.5 0 0 1 0-.7l5.5-5.5a.5.5 0 0 1 .7 0Z",
+  pr: "M5.5 3a2 2 0 1 0 .5 3.94v6.12a2 2 0 1 0 1 0V6.94A2 2 0 0 0 5.5 3Zm0 1a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm0 10a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm7-9.5H10a.5.5 0 0 0 0 1h2.5A1.5 1.5 0 0 1 14 7v6.06a2 2 0 1 0 1 0V7a2.5 2.5 0 0 0-2.5-2.5ZM14.5 14a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z",
 };
 function icon(name, cls) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -165,11 +172,61 @@ function repositoryOptions(prs) {
   return options.sort((a, b) => a.label.localeCompare(b.label));
 }
 
+function providerStatus(data, id) {
+  if (!data) return "loading";
+  const p = data.providers?.[id];
+  if (p?.status) return p.status;
+  const accts = (data.accounts || []).filter((a) => a.provider === id);
+  if (accts.length) return p?.ok === false ? "error" : "ready";
+  if (id === "ado" && p?.ok) return "no_orgs";
+  return "signed_out";
+}
+
+function needsSetup(data) {
+  return !!data && (data.accounts || []).length === 0;
+}
+
+function bannerFailures(data) {
+  if (!data || needsSetup(data)) return [];
+  const accts = data.accounts || [];
+  return Object.entries(data.providers || {}).filter(([id, p]) =>
+    !p.ok && (p.status === "error" || accts.some((a) => a.provider === id)),
+  );
+}
+
 // ---------- state ----------
 const settings = JSON.parse(localStorage.getItem("prc.settings") || "null") || { provider: "all" };
-const state = { data: null, loadedAt: 0, loading: false, query: "", expanded: null, cursor: -1, view: "list" };
-const demoState = { mode: new URLSearchParams(location.search).get("state") || "ok" };
+const queryParams = new URLSearchParams(location.search);
+const demoState = { mode: queryParams.get("state") || "ok" };
+const initialView = (() => {
+  const requested = queryParams.get("view");
+  if (requested && ["list", "welcome", "setup", "accounts", "help"].includes(requested)) return requested;
+  if (demoState.mode === "welcome") return "welcome";
+  return "list";
+})();
+const initialStep = queryParams.get("step") === "ado" ? "ado" : "github";
+const state = { data: null, loadedAt: 0, loading: false, query: "", expanded: null, cursor: -1, view: initialView, prevView: "list", setupStep: initialStep };
 const saveSettings = () => localStorage.setItem("prc.settings", JSON.stringify(settings));
+
+function openView(view, step) {
+  if (state.view !== view && (view === "help" || view === "accounts" || view === "setup" || view === "welcome")) state.prevView = state.view;
+  if (step) state.setupStep = step;
+  else if (view === "setup") state.setupStep = "github";
+  state.view = view;
+  render();
+}
+
+function closeSubView() {
+  state.view = state.prevView && state.prevView !== state.view ? state.prevView : "list";
+  render();
+}
+
+function completeWelcome(target) {
+  localStorage.setItem("prc.welcomed", "1");
+  state.setupStep = "github";
+  state.view = target || "setup";
+  render();
+}
 
 function visiblePrs() {
   const q = state.query.trim().toLowerCase();
@@ -183,15 +240,36 @@ function visiblePrs() {
 }
 
 // ---------- rendering ----------
+const TITLES = { list: "My pull requests", setup: "PR Companion", welcome: "PR Companion", accounts: "PR Companion", help: "PR Companion" };
+
+function activeView() {
+  if (state.view === "list" && needsSetup(state.data)) {
+    return typeof demo !== "undefined" && !demo && !localStorage.getItem("prc.welcomed") ? "welcome" : "setup";
+  }
+  return state.view;
+}
+
 function render() {
-  const settingsView = state.view === "accounts";
-  $("list").hidden = settingsView;
-  for (const el of document.querySelectorAll(".filters")) el.hidden = settingsView;
-  $("accounts").hidden = !settingsView;
+  const view = activeView();
+  const inWizard = view === "welcome" || view === "setup";
+  $("page-title").textContent = TITLES[view] || "PR Companion";
+  $("help-btn").setAttribute("aria-pressed", String(view === "help"));
+  $("refresh").hidden = inWizard;
+  $("list").hidden = view !== "list";
+  $("welcome").hidden = view !== "welcome";
+  $("setup").hidden = view !== "setup";
+  $("accounts").hidden = view !== "accounts";
+  $("help").hidden = view !== "help";
+  document.querySelector(".foot").hidden = inWizard;
+  for (const el of document.querySelectorAll(".filters")) el.hidden = view !== "list";
   renderRepoFilter();
-  settingsView ? renderAccounts() : renderList();
-  renderBanner();
-  renderFooter();
+  if (view === "welcome") renderWelcome();
+  else if (view === "setup") renderSetup();
+  else if (view === "accounts") renderAccounts();
+  else if (view === "help") renderHelp();
+  else renderList();
+  renderBanner(view);
+  renderFooter(view);
 }
 
 function renderRepoFilter() {
@@ -213,12 +291,39 @@ function renderList() {
   const prs = visiblePrs().sort((a, b) => new Date(b.updated) - new Date(a.updated));
   const groups = MINE_BUCKETS.map((b) => ({ ...b, items: prs.filter((p) => bucketOf(p) === b.id) })).filter((g) => g.items.length);
   if (!groups.length) {
+    const accounts = state.data.accounts || [];
+    const allDisabled = accounts.length > 0 && accounts.every((a) => !a.enabled);
+    if (allDisabled) {
+      list.replaceChildren(
+        h("div", { class: "empty" },
+          h("div", { class: "big" }, "All accounts are turned off"),
+          h("p", {}, "Turn on a GitHub account or Azure DevOps organization in Settings to see your pull requests."),
+          h("div", { class: "empty-actions" }, h("button", { class: "btn accent", onclick: () => openView("accounts") }, "Open Settings")),
+        ),
+      );
+      return;
+    }
     const [big, sub] = state.query
-      ? ["No results", `Nothing matches "${state.query}".`]
+      ? ["No matching pull requests", `Nothing matches "${state.query}".`]
       : settings.repo
-        ? ["No results", "No pull requests match the selected repository."]
-        : ["No open pull requests", "Pull requests you create appear here."];
-    list.replaceChildren(h("div", { class: "empty" }, h("div", { class: "big" }, big), sub));
+        ? ["No matching pull requests", "No open pull requests in this repository."]
+        : ["You're all caught up", "Open pull requests you create will show up here."];
+    const extraActions = [];
+    if (state.query || settings.repo) {
+      extraActions.push(h("button", { class: "btn", onclick: () => { state.query = ""; $("search").value = ""; settings.repo = ""; saveSettings(); render(); } }, "Clear filters"));
+    } else {
+      const ghCount = accounts.filter((a) => a.provider === "github").length;
+      const adoCount = accounts.filter((a) => a.provider === "ado").length;
+      if (!adoCount) extraActions.push(h("button", { class: "link", onclick: () => openView("accounts") }, "Add Azure DevOps"));
+      else if (!ghCount) extraActions.push(h("button", { class: "link", onclick: () => openView("accounts") }, "Add GitHub"));
+    }
+    list.replaceChildren(
+      h("div", { class: "empty" },
+        h("div", { class: "big" }, big),
+        h("p", {}, sub),
+        extraActions.length ? h("div", { class: "empty-actions" }, ...extraActions) : null,
+      ),
+    );
     return;
   }
   list.replaceChildren(
@@ -238,9 +343,10 @@ function prRow(pr) {
       class: `pr${open ? " open" : ""}`,
       role: "listitem",
       tabindex: "0",
+      "aria-expanded": String(open),
       "data-key": pr.key,
       title: `${PROVIDER[pr.provider]} · ${pr.account}`,
-      onclick: (e) => { if (!e.target.closest("button") && window.getSelection()?.isCollapsed !== false) openUrl(pr.url); },
+      onclick: (e) => { if (!e.target.closest("button, .detail") && window.getSelection()?.isCollapsed !== false) toggle(pr.key); },
       oncontextmenu: (e) => { e.preventDefault(); e.currentTarget.focus({ preventScroll: true }); prMenu(pr, e.clientX, e.clientY); },
     },
     h(
@@ -270,8 +376,22 @@ function prRow(pr) {
         h("span", { class: "sub-text" }, `${pr.org}/${pr.repo} · ${numberOf(pr)}`),
       ),
     ),
-    h("div", { class: "age", title: `${pr.dateLabel || "Updated"} ${new Date(pr.updated).toLocaleString()}` }, `${pr.dateLabel === "Created" ? "Created " : ""}${ago(pr.updated)}`),
-    h("button", { class: "chev", title: open ? "Hide details (Space)" : "Show details (Space)", "aria-expanded": String(open), onclick: () => toggle(pr.key) }, icon("chevron")),
+    h(
+      "div",
+      { class: "row-end" },
+      h("div", { class: "age", title: `${pr.dateLabel || "Updated"} ${new Date(pr.updated).toLocaleString()}` }, shortAgo(pr.updated)),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "open-btn",
+          title: "Open in browser (Enter)",
+          "aria-label": `Open ${pr.title} in browser`,
+          onclick: (e) => { e.stopPropagation(); openUrl(pr.url); },
+        },
+        icon("open"),
+      ),
+    ),
     open ? detail(pr) : null,
   );
 }
@@ -340,18 +460,18 @@ function toggle(key) {
   el?.scrollIntoView({ block: "nearest" });
 }
 
-function renderBanner() {
+function renderBanner(view = activeView()) {
   const b = $("banner");
-  const failed = state.data && Object.entries(state.data.providers).filter(([, p]) => !p.ok);
-  if (state.view !== "list" || !failed?.length) { b.hidden = true; return; }
+  const failed = bannerFailures(state.data);
+  if (view !== "list" || !failed.length) { b.hidden = true; return; }
   b.replaceChildren(
     icon("warn", "glyph"),
     h(
       "div",
       { class: "body" },
       ...failed.map(([id, p]) =>
-        h("div", {}, h("b", {}, `${PROVIDER[id]} needs attention`), h("p", {}, p.message || "The provider could not refresh."),
-          p.lastSuccess ? h("p", {}, `Showing cached results from ${ago(p.lastSuccess)}.`) : null, p.fix ? cmd(null, p.fix) : null),
+        h("div", {}, h("b", {}, `${PROVIDER[id]} needs attention`), h("p", {}, p.message || "Couldn't refresh right now."),
+          p.lastSuccess ? h("p", {}, `Showing saved results from ${ago(p.lastSuccess)}.`) : null, p.fix ? cmd(null, p.fix) : null),
       ),
       h("button", { class: "btn", onclick: () => refresh(true) }, "Retry"),
     ),
@@ -359,9 +479,314 @@ function renderBanner() {
   b.hidden = false;
 }
 
-function renderFooter() {
+function renderFooter(view = activeView()) {
+  if (view === "welcome") {
+    $("updated").textContent = state.loading ? "Checking your accounts…" : "Uses your local sign-in · Ctrl+Alt+P";
+    $("filter").textContent = "";
+    return;
+  }
   $("updated").textContent = state.loading ? "Refreshing…" : state.loadedAt ? `Updated ${ago(new Date(state.loadedAt).toISOString())}` : "";
-  $("filter").textContent = settings.provider === "all" ? "" : `${PROVIDER[settings.provider]} only`;
+  $("filter").textContent = view === "list" && settings.provider !== "all" ? `${PROVIDER[settings.provider]} only` : "";
+}
+
+const INSTALL_URL = {
+  github: "https://cli.github.com",
+  ado: "https://learn.microsoft.com/cli/azure/install-azure-cli-windows",
+};
+
+function statusPill(id) {
+  const st = providerStatus(state.data, id);
+  const count = (state.data?.accounts || []).filter((a) => a.provider === id && a.enabled).length;
+  const spec = {
+    loading: ["Checking…", ""],
+    ready: [count ? `Connected (${count})` : "Connected", "good"],
+    no_orgs: ["Add an organization", "warn"],
+    signed_out: ["Not signed in", "warn"],
+    not_installed: ["Needs CLI", "bad"],
+    error: ["Needs attention", "bad"],
+  }[st] || ["Unknown", ""];
+  return h("span", { class: `pill${spec[1] ? " " + spec[1] : ""}` }, h("span", { class: "dot", "aria-hidden": "true" }), spec[0]);
+}
+
+function providerBadge(id, large) {
+  return h("img", { class: `provider-icon ${id}${large ? " lg" : ""}`, src: PROVIDER_ICON[id], alt: "", "aria-hidden": "true" });
+}
+
+function orgForm(onCancel) {
+  const nameInput = h("input", { placeholder: "Organization name (e.g. contoso)", "aria-label": "Organization name", maxlength: "50" });
+  const tenantInput = h("input", { placeholder: "Work tenant or domain (optional)", "aria-label": "Azure tenant ID or domain", maxlength: "255" });
+  return h(
+    "form",
+    {
+      class: "organization-form",
+      onsubmit: async (e) => {
+        e.preventDefault();
+        const name = nameInput.value.trim(), tenant = tenantInput.value.trim();
+        if (!name) return toast("Enter an organization name.");
+        try {
+          if (demo) {
+            state.data.accounts.push({ id: `ado:${name}`, provider: "ado", label: name, ok: true, enabled: true, scope: `dev.azure.com/${name}` });
+            state.data.providers.ado = { ok: true, status: "ready" };
+            state.addingOrganization = false;
+            state.view = "list";
+            render();
+          } else {
+            await request("addOrganization", { name, tenant });
+            state.addingOrganization = false;
+            state.view = "list";
+            await refresh(true);
+          }
+        } catch (err) { toast(err.message); }
+      },
+    },
+    nameInput,
+    tenantInput,
+    h(
+      "div",
+      { class: "actions" },
+      h("button", { type: "submit", class: "btn accent" }, "Add organization"),
+      onCancel ? h("button", { type: "button", class: "btn", onclick: onCancel }, "Cancel") : null,
+    ),
+  );
+}
+
+function wizardDots(activeIndex, centered) {
+  return h(
+    "div",
+    { class: `wizard-dots${centered ? " centered" : ""}`, "aria-label": `Step ${activeIndex + 1} of 3` },
+    ...[0, 1, 2].map((i) => h("span", { class: i === activeIndex ? "active" : "" })),
+  );
+}
+
+function renderWelcome() {
+  $("welcome").replaceChildren(
+    h(
+      "div",
+      { class: "wizard-center" },
+      h("div", { class: "wizard-mark", "aria-hidden": "true" }, icon("pr")),
+      h("h2", {}, "Welcome to PR Companion"),
+      h("p", { class: "panel-lead" }, "See your open GitHub and Azure DevOps pull requests right from your taskbar."),
+      h("button", { class: "btn accent", onclick: () => completeWelcome("setup") }, "Continue"),
+    ),
+    wizardDots(0, true),
+  );
+}
+
+function renderGitHubStep() {
+  const st = providerStatus(state.data, "github");
+  const accts = (state.data?.accounts || []).filter((a) => a.provider === "github");
+  const connected = st === "ready" && accts.length > 0;
+  let body;
+  if (connected) {
+    body = [
+      h(
+        "div",
+        { class: "wizard-connected" },
+        icon("check", "glyph good"),
+        h("div", {}, h("strong", {}, "GitHub is connected"), h("span", {}, `Signed in as ${accts.map((a) => a.label).join(", ")}`)),
+      ),
+      h("p", { class: "setup-note" }, "Need a second account later? You can connect more anytime in Settings."),
+    ];
+  } else if (st === "not_installed") {
+    body = [
+      h("p", { class: "setup-copy" }, "Install GitHub CLI in Terminal, then sign in:"),
+      h("div", { class: "cmds" }, cmd("Install", "winget install GitHub.cli"), cmd("Sign in", "gh auth login")),
+      h("div", { class: "wizard-check" },
+        h("button", { class: "btn accent", disabled: state.loading, onclick: () => refresh(true) }, state.loading ? "Checking…" : "Check sign-in"),
+        h("button", { class: "link", onclick: () => openUrl(INSTALL_URL.github) }, "Download installer"),
+      ),
+    ];
+  } else {
+    body = [
+      h("p", { class: "setup-copy" }, "Run this command in Terminal and finish signing in through your browser:"),
+      h("div", { class: "cmds" }, cmd(null, "gh auth login")),
+      h("div", { class: "wizard-check" },
+        h("button", { class: "btn accent", disabled: state.loading, onclick: () => refresh(true) }, state.loading ? "Checking…" : "Check sign-in"),
+      ),
+    ];
+  }
+  return [
+    h(
+      "div",
+      { class: "wizard-body" },
+      h("div", { class: "wizard-kicker" }, "Step 1 of 2 · GitHub"),
+      h("div", { class: "wizard-head" }, providerBadge("github", true), h("h2", {}, "Connect GitHub")),
+      h("p", { class: "wizard-desc" }, "Sign in to see your open GitHub pull requests."),
+      ...body,
+    ),
+    h(
+      "div",
+      { class: "wizard-nav" },
+      h("div", { class: "nav-left" }, h("button", { class: "btn", onclick: () => { state.view = "welcome"; render(); } }, "Back")),
+      wizardDots(1, false),
+      h("div", { class: "nav-right" },
+        h("button", { class: connected ? "btn accent" : "btn", onclick: () => { state.setupStep = "ado"; state.addingOrganization = false; render(); } }, connected ? "Continue" : "Skip"),
+      ),
+    ),
+  ];
+}
+
+function renderAdoStep() {
+  const st = providerStatus(state.data, "ado");
+  const accts = (state.data?.accounts || []).filter((a) => a.provider === "ado");
+  const connected = st === "ready" && accts.length > 0;
+  const anyConnected = !needsSetup(state.data);
+  let body;
+  if (connected) {
+    body = [
+      h(
+        "div",
+        { class: "wizard-connected" },
+        icon("check", "glyph good"),
+        h("div", {}, h("strong", {}, "Azure DevOps is connected"), h("span", {}, `Tracking ${accts.map((a) => a.label).join(", ")}`)),
+      ),
+      state.addingOrganization
+        ? orgForm(() => { state.addingOrganization = false; render(); })
+        : h("button", { class: "link add", onclick: () => { state.addingOrganization = true; render(); } }, "Add another organization"),
+    ];
+  } else if (st === "no_orgs") {
+    body = [
+      h("p", { class: "setup-copy" }, "You're signed in. Enter the organization name from your dev.azure.com/<org> URL:"),
+      orgForm(null),
+    ];
+  } else if (st === "not_installed") {
+    body = [
+      h("p", { class: "setup-copy" }, "Install Azure CLI in Terminal, then sign in:"),
+      h("div", { class: "cmds" }, cmd("Install", "winget install Microsoft.AzureCLI"), cmd("Sign in", "az login --allow-no-subscriptions")),
+      h("div", { class: "wizard-check" },
+        h("button", { class: anyConnected ? "btn" : "btn accent", disabled: state.loading, onclick: () => refresh(true) }, state.loading ? "Checking…" : "Check sign-in"),
+        h("button", { class: "link", onclick: () => openUrl(INSTALL_URL.ado) }, "Install guide"),
+      ),
+    ];
+  } else {
+    body = [
+      h("p", { class: "setup-copy" }, "Run this command in Terminal, then check sign-in to add your organization:"),
+      h("div", { class: "cmds" }, cmd(null, "az login --allow-no-subscriptions")),
+      h("p", { class: "setup-note" }, "Works even if your work account does not have an Azure subscription."),
+      h("div", { class: "wizard-check" },
+        h("button", { class: anyConnected ? "btn" : "btn accent", disabled: state.loading, onclick: () => refresh(true) }, state.loading ? "Checking…" : "Check sign-in"),
+      ),
+    ];
+  }
+  const finishBtn = anyConnected
+    ? h("button", { class: "btn accent", onclick: () => { state.view = "list"; render(); } }, "Done")
+    : h("button", { class: "btn", disabled: true, title: "Connect GitHub or Azure DevOps first" }, "Done");
+  return [
+    h(
+      "div",
+      { class: "wizard-body" },
+      h("div", { class: "wizard-kicker" }, "Step 2 of 2 · Azure DevOps"),
+      h("div", { class: "wizard-head" }, providerBadge("ado", true), h("h2", {}, "Connect Azure DevOps")),
+      h("p", { class: "wizard-desc" }, "Sign in and add your organization to see Azure DevOps pull requests."),
+      ...body,
+    ),
+    h(
+      "div",
+      { class: "wizard-nav" },
+      h("div", { class: "nav-left" }, h("button", { class: "btn", onclick: () => { state.setupStep = "github"; render(); } }, "Back")),
+      wizardDots(2, false),
+      h("div", { class: "nav-right" }, finishBtn),
+    ),
+  ];
+}
+
+function renderSetup() {
+  const children = state.setupStep === "ado" ? renderAdoStep() : renderGitHubStep();
+  $("setup").replaceChildren(...children.filter(Boolean));
+}
+
+function renderHelp() {
+  const kbd = (...keys) => h("span", { class: "kbd-keys" }, ...keys.map((k) => h("kbd", {}, k)));
+  const shortcut = (label, ...keys) => h("div", { class: "kbd-row" }, h("span", {}, label), kbd(...keys));
+  const ghSt = providerStatus(state.data, "github");
+  const adoSt = providerStatus(state.data, "ado");
+  const missingCli = ghSt === "not_installed" || adoSt === "not_installed";
+  $("help").replaceChildren(
+    h("button", { class: "icon-btn back", title: "Back", "aria-label": "Back", onclick: closeSubView }, icon("back")),
+    h("h2", {}, "User guide"),
+    h("p", { class: "panel-lead" }, "How to connect your accounts, read PR status, and move faster."),
+    h(
+      "div",
+      { class: "help-section" },
+      h("h3", {}, "1. Connect your accounts"),
+      h(
+        "div",
+        { class: "probe-strip" },
+        h("div", { class: "probe-row" }, providerBadge("github"), h("span", { class: "probe-name" }, "GitHub"), statusPill("github")),
+        h("div", { class: "probe-row" }, providerBadge("ado"), h("span", { class: "probe-name" }, "Azure DevOps"), statusPill("ado")),
+      ),
+      h(
+        "div",
+        { class: "cmds" },
+        ghSt === "not_installed" ? cmd("Install gh", "winget install GitHub.cli") : null,
+        cmd("GitHub", "gh auth login"),
+        adoSt === "not_installed" ? cmd("Install az", "winget install Microsoft.AzureCLI") : null,
+        cmd("Azure", "az login --allow-no-subscriptions"),
+      ),
+      h("p", { class: "setup-note" }, "GitHub picks up all signed-in accounts automatically, including work and Enterprise accounts. For Azure DevOps, add each organization you want to track in Settings."),
+      h(
+        "div",
+        { class: "help-actions" },
+        h("button", { class: "btn", onclick: () => openView("setup") }, missingCli ? "Install & sign-in steps" : "Sign-in steps"),
+        h("button", { class: "btn", onclick: () => openView("accounts") }, "Open Settings"),
+      ),
+    ),
+    h(
+      "div",
+      { class: "help-section" },
+      h("h3", {}, "2. Read pull request status"),
+      h(
+        "ul",
+        { class: "help-list" },
+        h("li", {}, icon("x", "glyph bad"), h("div", {}, h("strong", {}, "Needs your action: "), "Failing checks or policies, requested changes, merge conflicts, or unresolved comments.")),
+        h("li", {}, icon("warn", "glyph warn"), h("div", {}, h("strong", {}, "Waiting or draft: "), "Checks still running, waiting on reviewers, or still in draft.")),
+        h("li", {}, icon("check", "glyph good"), h("div", {}, h("strong", {}, "Ready to merge: "), "Approved with all checks and policies passing.")),
+      ),
+      h("p", { class: "setup-note" }, "Hover or click a status icon on any PR to see every blocker and failing check."),
+    ),
+    h(
+      "div",
+      { class: "help-section" },
+      h("h3", {}, "3. Work with pull requests"),
+      h(
+        "ul",
+        { class: "help-bullets" },
+        h("li", {}, h("strong", {}, "See details: "), "Click any row to inspect branch, reviewers, policies, and checks."),
+        h("li", {}, h("strong", {}, "Open in browser: "), "Hover a row and click the open button, or press Enter."),
+        h("li", {}, h("strong", {}, "Quick actions: "), "Right-click any row to open checks, visit the repo, or copy the link, branch, or Markdown."),
+        h("li", {}, h("strong", {}, "Filter your list: "), "Search by title, repo, branch, or PR number, pick a repo, or switch providers in More (⋯)."),
+      ),
+    ),
+    h(
+      "div",
+      { class: "help-section" },
+      h("h3", {}, "4. Keyboard shortcuts"),
+      h(
+        "div",
+        { class: "kbd-table" },
+        shortcut("Open or hide PR Companion", "Ctrl", "Alt", "P"),
+        shortcut("Search pull requests", "/"),
+        shortcut("Move selection", "↑", "↓", "J", "K"),
+        shortcut("Expand or collapse details", "Space"),
+        shortcut("Open selected PR in browser", "Enter"),
+        shortcut("Copy selected PR link", "C"),
+        shortcut("Refresh now", "R"),
+        shortcut("Open user guide", "?"),
+        shortcut("Close menu, panel, or flyout", "Esc"),
+      ),
+    ),
+    h(
+      "div",
+      { class: "help-section" },
+      h("h3", {}, "5. Privacy"),
+      h("p", { class: "setup-copy" }, "Everything runs locally on your PC. PR Companion uses your existing GitHub CLI and Azure CLI sessions and never stores passwords or tokens."),
+      h(
+        "div",
+        { class: "help-actions" },
+        h("button", { class: "link", onclick: () => openView("welcome") }, "Run setup walkthrough"),
+      ),
+    ),
+  );
 }
 
 const toggleSwitch = (checked, label, onchange) =>
@@ -369,8 +794,13 @@ const toggleSwitch = (checked, label, onchange) =>
 
 function renderAccounts() {
   const accts = state.data?.accounts || [];
-  const cards = (provider) =>
-    accts.filter((a) => a.provider === provider).map((a) =>
+  const ghAccounts = accts.filter((a) => a.provider === "github");
+  const adoAccounts = accts.filter((a) => a.provider === "ado");
+  const ghStatus = providerStatus(state.data, "github");
+  const adoStatus = providerStatus(state.data, "ado");
+
+  const cards = (list, provider) =>
+    list.map((a) =>
       h(
         "div",
         { class: "card" },
@@ -395,45 +825,48 @@ function renderAccounts() {
           : null,
       ),
     );
-  const nameInput = h("input", { placeholder: "Organization name", "aria-label": "Organization name", maxlength: "50" });
-  const tenantInput = h("input", { placeholder: "Tenant ID or domain (optional)", "aria-label": "Azure tenant ID or domain", maxlength: "255" });
-  const form = h(
-    "form",
-    {
-      class: "organization-form",
-      onsubmit: async (e) => {
-        e.preventDefault();
-        const name = nameInput.value.trim(), tenant = tenantInput.value.trim();
-        if (!name) return toast("Enter an organization name.");
-        try {
-          if (demo) {
-            state.data.accounts.push({ id: `ado:${name}`, provider: "ado", label: name, ok: true, enabled: true, scope: `dev.azure.com/${name}` });
-            state.addingOrganization = false;
-            render();
-          } else {
-            await request("addOrganization", { name, tenant });
-            state.addingOrganization = false;
-            await refresh(true);
-          }
-        } catch (err) { toast(err.message); }
-      },
-    },
-    nameInput,
-    tenantInput,
-    h("div", { class: "actions" }, h("button", { type: "submit", class: "btn accent" }, "Add"), h("button", { type: "button", class: "btn", onclick: () => { state.addingOrganization = false; render(); } }, "Cancel")),
-  );
+
+  const ghEmptyHelper = !ghAccounts.length
+    ? h("div", { class: "inline-setup" },
+        h("p", { class: "setup-copy" }, ghStatus === "not_installed" ? "Install GitHub CLI to sign in and show your GitHub pull requests." : "Sign in with GitHub CLI to show your GitHub pull requests here."),
+        ghStatus === "not_installed" ? cmd("Install", "winget install GitHub.cli") : null,
+        cmd("Sign in", "gh auth login"),
+        h("div", { class: "setup-links" },
+          h("button", { class: "link", onclick: () => refresh(true) }, "Check sign-in"),
+          ghStatus === "not_installed" ? h("button", { class: "link", onclick: () => openUrl(INSTALL_URL.github) }, "Download from cli.github.com") : null,
+        ),
+      )
+    : null;
+
+  const adoEmptyHelper = !adoAccounts.length && (adoStatus === "not_installed" || adoStatus === "signed_out")
+    ? h("div", { class: "inline-setup" },
+        h("p", { class: "setup-copy" }, adoStatus === "not_installed" ? "Install Azure CLI to sign in and show your Azure DevOps pull requests." : "Sign in with Azure CLI, then add each organization you want to track."),
+        adoStatus === "not_installed" ? cmd("Install", "winget install Microsoft.AzureCLI") : null,
+        cmd("Sign in", "az login --allow-no-subscriptions"),
+        h("div", { class: "setup-links" },
+          h("button", { class: "link", onclick: () => refresh(true) }, "Check sign-in"),
+          adoStatus === "not_installed" ? h("button", { class: "link", onclick: () => openUrl(INSTALL_URL.ado) }, "Install guide") : null,
+        ),
+      )
+    : null;
 
   $("accounts").replaceChildren(
-    h("button", { class: "icon-btn back", title: "Back", "aria-label": "Back", onclick: () => { state.view = "list"; render(); } }, icon("back")),
-    h("h2", {}, "Settings"),
-    h("h3", {}, "GitHub accounts"),
-    h("p", { class: "hint" }, "Enabled accounts appear together in your pull request list."),
-    ...cards("github"),
-    h("button", { class: "link add", onclick: () => copyText("gh auth login", "sign-in command") }, "Copy GitHub sign-in command"),
-    h("h3", {}, "Azure DevOps organizations"),
-    h("p", { class: "hint" }, "Choose which organizations to include from your az sign-in."),
-    ...cards("ado"),
-    state.addingOrganization ? form : h("button", { class: "link add", onclick: () => { state.addingOrganization = true; render(); } }, "Add organization"),
+    ...[
+      h("button", { class: "icon-btn back", title: "Back", "aria-label": "Back", onclick: closeSubView }, icon("back")),
+      h("h2", {}, "Settings"),
+      h("div", { class: "setup-head", style: { "margin-top": "18px" } }, providerBadge("github"), h("h3", {}, "GitHub accounts"), statusPill("github")),
+      h("p", { class: "hint" }, "Turn accounts on or off to choose which GitHub pull requests show up in your list."),
+      ...cards(ghAccounts, "github"),
+      ghEmptyHelper,
+      ghAccounts.length
+        ? h("button", { class: "link add", onclick: () => copyText("gh auth login", "sign-in command", "Copied gh auth login — run it in Terminal, then click Refresh.") }, "Connect another GitHub account")
+        : null,
+      h("div", { class: "setup-head", style: { "margin-top": "20px" } }, providerBadge("ado"), h("h3", {}, "Azure DevOps organizations"), statusPill("ado")),
+      h("p", { class: "hint" }, "Add your Azure DevOps organizations to see pull requests from those teams."),
+      ...cards(adoAccounts, "ado"),
+      adoEmptyHelper,
+      state.addingOrganization ? orgForm(() => { state.addingOrganization = false; render(); }) : h("button", { class: "link add", onclick: () => { state.addingOrganization = true; render(); } }, "Add organization"),
+    ].filter(Boolean),
   );
 }
 
@@ -469,7 +902,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Escape") {
     if (!$("status-tooltip").hidden) return hideStatusTooltip();
-    if (state.view === "accounts") { state.view = "list"; return render(); }
+    if (state.view === "accounts" || state.view === "help" || ((state.view === "setup" || state.view === "welcome") && !needsSetup(state.data))) return closeSubView();
     if (state.query) { $("search").value = ""; state.query = ""; return render(); }
     if (state.expanded) { state.expanded = null; return renderList(); }
     return send({ type: "hide" });
@@ -480,6 +913,11 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.target.closest?.("input, textarea")) return;
   if (e.target.closest?.("button") && (e.key === "Enter" || e.key === " ")) return;
+  if (e.key === "?") { e.preventDefault(); return state.view === "help" ? closeSubView() : openView("help"); }
+  if (activeView() !== "list") {
+    if (e.key === "r") refresh(true);
+    return;
+  }
   if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && currentPr()) {
     e.preventDefault();
     const b = (document.activeElement?.closest?.(".pr") || rows()[state.cursor]).getBoundingClientRect();
@@ -555,16 +993,21 @@ $("more").addEventListener("click", (e) => {
     { label: "Azure DevOps", checked: settings.provider === "ado", run: pick("ado") },
     "-",
     { label: "Refresh", kbd: "R", run: () => refresh(true) },
-    { label: "Settings", run: () => { state.view = "accounts"; render(); } },
+    { label: "Settings", run: () => openView("accounts") },
+    { label: "User guide", kbd: "?", run: () => openView("help") },
+    { label: "Setup walkthrough", run: () => openView("welcome") },
   ];
   if (demo)
     items.push(
       "-",
       { header: "Preview state" },
-      { label: "Signed in", checked: demoState.mode === "ok", run: () => setDemo("ok") },
-      { label: "Azure DevOps expired", checked: demoState.mode === "adoerror", run: () => setDemo("adoerror") },
-      { label: "Signed out", checked: demoState.mode === "signedout", run: () => setDemo("signedout") },
-      { label: "Nothing open", checked: demoState.mode === "empty", run: () => setDemo("empty") },
+      { label: "Welcome (first run)", checked: demoState.mode === "welcome", run: () => setDemo("welcome", "welcome") },
+      { label: "Signed in", checked: demoState.mode === "ok", run: () => setDemo("ok", "list") },
+      { label: "Not signed in", checked: demoState.mode === "signedout", run: () => setDemo("signedout", "list") },
+      { label: "CLIs not installed", checked: demoState.mode === "nocli", run: () => setDemo("nocli", "list") },
+      { label: "Azure signed in, no org", checked: demoState.mode === "noorg", run: () => setDemo("noorg", "list") },
+      { label: "Azure DevOps expired", checked: demoState.mode === "adoerror", run: () => setDemo("adoerror", "list") },
+      { label: "Nothing open", checked: demoState.mode === "empty", run: () => setDemo("empty", "list") },
     );
   showMenu(items, r.right - 200, r.bottom + 4);
 });
@@ -572,16 +1015,17 @@ $("more").addEventListener("click", (e) => {
 $("search").addEventListener("input", (e) => { state.query = e.target.value; state.cursor = -1; render(); });
 $("repo-filter").addEventListener("change", (e) => { settings.repo = e.target.value; saveSettings(); state.cursor = -1; render(); });
 $("refresh").addEventListener("click", () => refresh(true));
+$("help-btn").addEventListener("click", () => (activeView() === "help" ? closeSubView() : openView("help")));
 
 // ---------- loading ----------
 function showStatus(text) { const s = $("status"); s.textContent = text; s.hidden = !text; }
 let toastTimer;
-function toast(text) {
+function toast(text, ms = 1800) {
   const t = $("toast");
   t.textContent = text;
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), 1800);
+  toastTimer = setTimeout(() => (t.hidden = true), ms);
 }
 
 async function refresh(force) {
@@ -589,18 +1033,18 @@ async function refresh(force) {
   state.loading = true;
   $("refresh").classList.add("spinning");
   renderFooter();
+  if (activeView() === "setup") renderSetup();
   try {
     state.data = await load(force);
     state.loadedAt = Date.now();
     showStatus("");
     send({ type: "badge", count: (state.data?.prs || []).filter((p) => p.role === "author" && bucketOf(p) === "action").length });
   } catch (err) {
-    if (err.message === "signedout") { state.data = null; signedOut(); }
-    else showStatus(`Couldn't load pull requests. ${err.message}`);
+    showStatus(`Couldn't load pull requests. ${err.message}`);
   } finally {
     state.loading = false;
     $("refresh").classList.remove("spinning");
-    state.data ? render() : renderFooter();
+    render();
     if (state.refreshAgain) { state.refreshAgain = false; refresh(true); }
   }
 }
@@ -608,15 +1052,6 @@ async function refresh(force) {
 const cmd = (who, text) =>
   h("div", { class: "cmd" }, who ? h("span", { class: "who" }, who) : null, h("code", { title: text }, text),
     h("button", { class: "icon-btn", title: "Copy", "aria-label": `Copy ${text}`, onclick: () => copyText(text, "command") }, icon("copy")));
-
-function signedOut() {
-  render();
-  $("list").replaceChildren(
-    h("div", { class: "empty" }, h("div", { class: "big" }, "Sign in to get started"), "Run these in a terminal, then refresh.",
-      h("div", { class: "cmds" }, cmd("GitHub", "gh auth login"), cmd("Azure DevOps", "az login --allow-no-subscriptions")),
-      h("button", { class: "btn accent", onclick: () => refresh(true) }, "Refresh")),
-  );
-}
 
 let lastShown = 0;
 function onShown() {
@@ -626,10 +1061,12 @@ function onShown() {
   lastShown = Date.now();
 }
 
-function setDemo(mode) {
+function setDemo(mode, view) {
   demoState.mode = mode;
+  if (view) state.view = view;
   const u = new URL(location.href);
   u.searchParams.set("state", mode);
+  u.searchParams.delete("view");
   history.replaceState(null, "", u);
   refresh(true);
 }
@@ -680,15 +1117,45 @@ function demoData() {
       draft: true, review: "pending", checks: ck([{ name: "markdown-lint", state: "success", duration: "20s" }]), reviewers: [],
     }),
   ].map((item) => ({ ...item, mergeReady: item.review === "approved" && item.checks.state === "success" }));
+  if (demoState.mode === "signedout") {
+    return {
+      prs: [],
+      providers: {
+        github: { ok: false, status: "signed_out", message: "No GitHub accounts are signed in.", fix: "gh auth login" },
+        ado: { ok: true, status: "signed_out", message: "Azure CLI is not signed in.", fix: "az login --allow-no-subscriptions" },
+      },
+      accounts: [],
+    };
+  }
+  if (demoState.mode === "nocli") {
+    return {
+      prs: [],
+      providers: {
+        github: { ok: false, status: "not_installed", message: "GitHub CLI (gh) is not installed.", fix: "winget install GitHub.cli" },
+        ado: { ok: true, status: "not_installed", message: "Azure CLI (az) is not installed.", fix: "winget install Microsoft.AzureCLI" },
+      },
+      accounts: [],
+    };
+  }
+  if (demoState.mode === "noorg") {
+    return {
+      prs: [],
+      providers: {
+        github: { ok: false, status: "signed_out", message: "No GitHub accounts are signed in.", fix: "gh auth login" },
+        ado: { ok: true, status: "no_orgs", message: "No Azure DevOps organizations added yet." },
+      },
+      accounts: [],
+    };
+  }
   if (demoState.mode === "empty") prs = [];
   const adoState = demoState.mode === "adoerror"
-    ? { ok: false, message: "The Azure DevOps token expired.", fix: "az login --tenant contoso.onmicrosoft.com", lastSuccess: t(42) }
-    : { ok: true };
+    ? { ok: false, status: "error", message: "The Azure DevOps token expired.", fix: "az login --tenant contoso.onmicrosoft.com", lastSuccess: t(42) }
+    : { ok: true, status: "ready" };
   return {
     prs,
-    providers: { github: { ok: true }, ado: adoState },
+    providers: { github: { ok: true, status: "ready" }, ado: adoState },
     accounts: [
-      { id: "gh1", provider: "github", label: "alex-dev · github.com", ok: true, enabled: true, scope: "All accessible repositories" },
+      { id: "gh1", provider: "github", label: "alex-dev · github.com", ok: true, enabled: true, scope: "All repositories" },
       { id: "ado1", provider: "ado", label: "contoso", ok: adoState.ok, enabled: true, scope: "dev.azure.com/contoso", fix: adoState.fix },
     ],
   };

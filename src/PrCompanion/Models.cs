@@ -14,7 +14,7 @@ internal sealed class AdoOrganization
 }
 
 internal sealed record Account(string Id, string Provider, string Label, bool Ok, bool Enabled, string Scope, string? Fix = null);
-internal sealed record ProviderState(bool Ok, string? Message = null, string? Fix = null, DateTimeOffset? LastSuccess = null);
+internal sealed record ProviderState(bool Ok, string? Message = null, string? Fix = null, DateTimeOffset? LastSuccess = null, string Status = "ready");
 internal sealed record Reviewer(string Name, string? Vote, bool Required = false);
 internal sealed record CheckItem(string Name, string State, string? Duration = null);
 internal sealed record Checks(string State, int Total, int Failed, int Passed, List<CheckItem> Items);

@@ -41,6 +41,10 @@ internal sealed class GitHubProvider
         var accounts = new List<Account>();
         var errors = new List<string>();
         var staleTimes = new List<DateTimeOffset>();
+        if (!Cli.IsAvailable("gh"))
+            return new ProviderResult(prs, accounts, new ProviderState(false, "GitHub CLI (gh) is not installed.", "winget install GitHub.cli", null, "not_installed"));
+
+        var signedOut = false;
         try
         {
             using var status = JsonDocument.Parse(await Cli.RunAsync("gh", "auth", "status", "--json", "hosts"));
@@ -65,7 +69,7 @@ internal sealed class GitHubProvider
                         prs.AddRange(result);
                         if (warnings.Count > 0) errors.Add($"{label}: {string.Join("; ", warnings.Distinct())}");
                         accounts.Add(new Account(id, "github", label, warnings.Count == 0, true,
-                            warnings.Count == 0 ? "All accessible repositories" : "Some GitHub data is unavailable."));
+                            warnings.Count == 0 ? "All repositories" : "Some GitHub data is unavailable."));
                     }
                     catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception or JsonException)
                     {
@@ -82,20 +86,22 @@ internal sealed class GitHubProvider
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or TimeoutException or JsonException)
         {
-            errors.Add($"GitHub accounts: {ex.Message}");
+            signedOut = ex.Message.Contains("not logged into", StringComparison.OrdinalIgnoreCase);
+            if (!signedOut) errors.Add($"GitHub accounts: {ex.Message}");
             foreach (var (id, saved) in cache.Where(c => !settings.DisabledAccounts.Contains(c.Key, StringComparer.OrdinalIgnoreCase)))
             {
                 prs.AddRange(saved.PullRequests);
                 staleTimes.Add(saved.Time);
             }
         }
-        var noAccounts = accounts.Count == 0 && errors.Count == 0;
+        var noAccounts = accounts.Count == 0 && (errors.Count == 0 || signedOut);
         if (noAccounts)
-            errors.Add("No GitHub accounts are signed in.");
+            return new ProviderResult(prs, accounts, new ProviderState(false, "No GitHub accounts are signed in.", "gh auth login",
+                staleTimes.Count > 0 ? staleTimes.Min() : null, "signed_out"));
         return new ProviderResult(prs, accounts, errors.Count == 0
-            ? new ProviderState(true)
-            : new ProviderState(false, string.Join(" ", errors), noAccounts ? "gh auth login" : null,
-                staleTimes.Count > 0 ? staleTimes.Min() : null));
+            ? new ProviderState(true, Status: "ready")
+            : new ProviderState(false, string.Join(" ", errors), "gh auth login",
+                staleTimes.Count > 0 ? staleTimes.Min() : null, "error"));
     }
 
     internal static IEnumerable<JsonElement> SelectAccounts(JsonElement host) =>

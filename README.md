@@ -18,11 +18,12 @@ Install the .NET 8 SDK, the WebView2 Runtime, GitHub CLI, and Azure CLI. The Git
 
 The popup opens above the taskbar button and matches the Windows light or dark theme. Press **Ctrl+Alt+P** or select the taskbar or tray icon to toggle it. Select outside the popup to minimize it.
 
-- Select a row to open the PR in your browser.
-- Select the row arrow or press **Space** to show checks, policies, reviewers, and branches.
+- Select a row or press **Space** to show checks, policies, reviewers, and branches.
+- Hover over a row and select the open button, press **Enter**, or right-click to open the PR in your browser.
 - Hover over or focus a status icon to see blockers.
 - Right-click a row or press **Shift+F10** to open links or copy the URL, branch name, or Markdown link.
 - Use Search and the repository selector to filter your PRs.
+- Select **?** in the header or press **?** to open the User guide.
 - Use the tray menu to refresh, enable **Start with Windows**, open the log, or exit.
 
 | Key | Action |
@@ -35,13 +36,14 @@ The popup opens above the taskbar button and matches the Windows light or dark t
 | `c` | Copy the PR link |
 | `Shift+F10` | Open the row menu |
 | `r` | Refresh |
-| `Esc` | Close the menu, clear search, leave settings, or hide the popup |
+| `?` | Open or close the User guide |
+| `Esc` | Close the menu, clear search, go back, or hide the popup |
 
 Settings live in `%LOCALAPPDATA%\PrCompanion\settings.json`. Diagnostic logs live in `%LOCALAPPDATA%\PrCompanion\logs\app.log` (one rotated `app.log.1`, 1 MiB max each). Credentials stay in the CLI and native process.
 
 ## Browser preview
 
-Open `src/PrCompanion/wwwroot/index.html?demo` in Edge to preview the UI with fictional data. Add `&state=ok`, `&state=adoerror`, `&state=signedout`, or `&state=empty` to switch states.
+Open `src/PrCompanion/wwwroot/index.html?demo` in Edge to preview the UI with sample data. Add `&state=welcome`, `&state=ok`, `&state=signedout`, `&state=nocli`, `&state=noorg`, `&state=adoerror`, or `&state=empty` to switch states. Add `&view=help` to open the User guide directly.
 
 ## Development
 

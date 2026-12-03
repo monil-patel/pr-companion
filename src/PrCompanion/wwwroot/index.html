@@ -9,9 +9,12 @@
   <body>
     <div id="app" class="app">
       <header class="top">
-        <h1 class="title">My pull requests</h1>
+        <h1 id="page-title" class="title">My pull requests</h1>
         <button id="refresh" class="icon-btn" title="Refresh (R)" aria-label="Refresh">
           <svg viewBox="0 0 20 20"><path d="M10 3.5a6.5 6.5 0 0 1 5.6 3.2V4.5a.5.5 0 0 1 1 0v3.75a.5.5 0 0 1-.5.5h-3.75a.5.5 0 0 1 0-1h2.4A5.5 5.5 0 1 0 15.5 10a.5.5 0 0 1 1 0A6.5 6.5 0 1 1 10 3.5Z" /></svg>
+        </button>
+        <button id="help-btn" class="icon-btn" title="User guide (?)" aria-label="User guide" aria-pressed="false">
+          <svg viewBox="0 0 20 20"><path d="M10 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16Zm0 1a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm0 10.25a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5ZM10 5.5c1.38 0 2.5 1.04 2.5 2.4 0 .99-.55 1.5-1.07 1.9-.5.38-.93.67-.93 1.2v.25a.5.5 0 0 1-1 0V11c0-1.03.74-1.56 1.25-1.94.47-.36.75-.6.75-1.16 0-.77-.65-1.4-1.5-1.4s-1.5.63-1.5 1.4a.5.5 0 0 1-1 0c0-1.36 1.12-2.4 2.5-2.4Z" /></svg>
         </button>
         <button id="more" class="icon-btn" title="More options" aria-label="More options" aria-haspopup="menu">
           <svg viewBox="0 0 20 20"><circle cx="4.5" cy="10" r="1.1" /><circle cx="10" cy="10" r="1.1" /><circle cx="15.5" cy="10" r="1.1" /></svg>
@@ -30,7 +33,10 @@
 
       <main id="main">
         <div id="list" class="list" role="list"></div>
-        <section id="accounts" class="settings" hidden></section>
+        <section id="welcome" class="panel welcome" hidden></section>
+        <section id="setup" class="panel setup" hidden></section>
+        <section id="accounts" class="panel settings" hidden></section>
+        <section id="help" class="panel help" hidden></section>
       </main>
 
       <footer class="foot"><span id="updated"></span><span id="filter"></span></footer>
