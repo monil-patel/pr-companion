@@ -89,7 +89,7 @@ internal sealed class PopupForm : Form
         };
         cw.NewWindowRequested += (_, e) => { e.Handled = true; OpenUrl(e.Uri); };
         cw.WebMessageReceived += OnMessage;
-        cw.Navigate($"{origin}index.html");
+        cw.Navigate(app.IsDev ? $"{origin}index.html?dev=1" : $"{origin}index.html");
         WindowState = FormWindowState.Minimized;
         Opacity = 1;
 

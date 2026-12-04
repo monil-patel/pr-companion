@@ -46,4 +46,22 @@ public sealed class UpdaterTests
             File.Delete(path);
         }
     }
+
+    [Fact]
+    public void DevAppUsesSeparateDataFolderAndRendersBadgedIcon()
+    {
+        var prod = new AppInfo("PR Companion", "PrCompanion", "Open PRs", Keys.P, "app.prcompanion", typeof(Updater).Assembly);
+        var dev = new AppInfo("PR Companion (Dev)", "PrCompanion.Dev", "Open PRs (Dev)", Keys.D, "app.prcompanion", typeof(Updater).Assembly, IsDev: true);
+
+        Assert.NotEqual(prod.DataFolder, dev.DataFolder);
+        using var prodIcon = prod.LoadIcon();
+        using var devIcon = dev.LoadIcon();
+        using var prodBmp = prodIcon.ToBitmap();
+        using var devBmp = devIcon.ToBitmap();
+        var prodCorner = prodBmp.GetPixel(6, 6);
+        var devCorner = devBmp.GetPixel(6, 6);
+        Assert.True(prodCorner.B > 180 && prodCorner.B > prodCorner.R, $"Expected azure prod tile, got {prodCorner}");
+        Assert.True(devCorner.R > 200 && devCorner.R > devCorner.B * 2, $"Expected orange dev tile, got {devCorner}");
+        Assert.Equal("PrCompanion", Updater.CreateManager(dev, Architecture.Arm64).InstallUpdateSingleFileExecutableName);
+    }
 }

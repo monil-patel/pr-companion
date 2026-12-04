@@ -4,7 +4,8 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationIcon Condition="'$(Configuration)' != 'Debug'">app.ico</ApplicationIcon>
+    <ApplicationIcon Condition="'$(Configuration)' == 'Debug'">app-dev.ico</ApplicationIcon>
     <Title>PR Companion</Title>
     <Product>PR Companion</Product>
     <Version>0.1.0</Version>
@@ -23,6 +24,7 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
+    <EmbeddedResource Include="app-dev.ico" LogicalName="app-dev.ico" />
     <EmbeddedResource Include="wwwroot\**\*">
       <LogicalName>$([System.String]::Copy('wwwroot/%(RecursiveDir)%(Filename)%(Extension)').Replace('\', '/'))</LogicalName>
     </EmbeddedResource>
