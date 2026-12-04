@@ -92,6 +92,7 @@ const ICONS = {
   open: "M6 4a2 2 0 0 0-2 2v8c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2v-2.5a.5.5 0 0 0-1 0V14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2.5a.5.5 0 0 0 0-1H6Zm5.5 0a.5.5 0 0 0 0 1h2.8l-4.65 4.65a.5.5 0 0 0 .7.7L15 5.71V8.5a.5.5 0 0 0 1 0v-4a.5.5 0 0 0-.5-.5h-4Z",
   copy: "M8 2a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h6a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8ZM7 4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4ZM4 6a2 2 0 0 1 1-1.73V14.5A2.5 2.5 0 0 0 7.5 17h6.23A2 2 0 0 1 12 18H7.5A3.5 3.5 0 0 1 4 14.5V6Z",
   back: "M9.35 4.15a.5.5 0 0 1 0 .7L4.71 9.5H16.5a.5.5 0 0 1 0 1H4.71l4.64 4.65a.5.5 0 0 1-.7.7l-5.5-5.5a.5.5 0 0 1 0-.7l5.5-5.5a.5.5 0 0 1 .7 0Z",
+  close: "M5.28 4.22a.75.75 0 0 0-1.06 1.06L8.94 10l-4.72 4.72a.75.75 0 1 0 1.06 1.06L10 11.06l4.72 4.72a.75.75 0 1 0 1.06-1.06L11.06 10l4.72-4.72a.75.75 0 0 0-1.06-1.06L10 8.94 5.28 4.22Z",
   pr: "M5.5 3a2 2 0 1 0 .5 3.94v6.12a2 2 0 1 0 1 0V6.94A2 2 0 0 0 5.5 3Zm0 1a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm0 10a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm7-9.5H10a.5.5 0 0 0 0 1h2.5A1.5 1.5 0 0 1 14 7v6.06a2 2 0 1 0 1 0V7a2.5 2.5 0 0 0-2.5-2.5ZM14.5 14a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z",
 };
 function icon(name, cls) {
@@ -162,14 +163,39 @@ function status(pr) {
 function repositoryOptions(prs) {
   const repos = new Map();
   for (const pr of prs) {
-    if (pr.role !== "author" || !pr.repoUrl || repos.has(pr.repoUrl)) continue;
-    repos.set(pr.repoUrl, { value: pr.repoUrl, label: `${pr.repo} · ${pr.org} (${pr.provider === "ado" ? "Azure DevOps" : "GitHub"})` });
+    if (pr.role !== "author" || !pr.repoUrl) continue;
+    const existing = repos.get(pr.repoUrl);
+    if (existing) { existing.count += 1; continue; }
+    repos.set(pr.repoUrl, {
+      value: pr.repoUrl,
+      repo: pr.repo || "",
+      org: pr.org || "",
+      provider: pr.provider || "github",
+      count: 1,
+      label: `${pr.repo} · ${pr.org} (${pr.provider === "ado" ? "Azure DevOps" : "GitHub"})`,
+    });
   }
   const options = [...repos.values()];
   const counts = new Map();
   for (const o of options) counts.set(o.label, (counts.get(o.label) || 0) + 1);
   for (const o of options) if (counts.get(o.label) > 1) o.label += ` — ${o.value}`;
   return options.sort((a, b) => a.label.localeCompare(b.label));
+}
+
+function filterRepositoryOptions(options, query) {
+  const q = (query || "").trim().toLowerCase();
+  const matched = q
+    ? options.filter((o) => [o.repo, o.org, o.label].some((f) => f && f.toLowerCase().includes(q)))
+    : [...options];
+  return matched.sort((a, b) => {
+    if (q) {
+      const aStarts = (a.repo || "").toLowerCase().startsWith(q) ? 1 : 0;
+      const bStarts = (b.repo || "").toLowerCase().startsWith(q) ? 1 : 0;
+      if (aStarts !== bStarts) return bStarts - aStarts;
+    }
+    if ((b.count || 0) !== (a.count || 0)) return (b.count || 0) - (a.count || 0);
+    return a.label.localeCompare(b.label);
+  });
 }
 
 function providerStatus(data, id) {
@@ -205,7 +231,7 @@ const initialView = (() => {
   return "list";
 })();
 const initialStep = queryParams.get("step") === "ado" ? "ado" : "github";
-const state = { data: null, loadedAt: 0, loading: false, query: "", expanded: null, cursor: -1, view: initialView, prevView: "list", setupStep: initialStep };
+const state = { data: null, loadedAt: 0, loading: false, query: "", expanded: null, cursor: -1, view: initialView, prevView: "list", setupStep: initialStep, searchOpen: false, panelIndex: -1 };
 const saveSettings = () => localStorage.setItem("prc.settings", JSON.stringify(settings));
 
 function openView(view, step) {
@@ -262,7 +288,8 @@ function render() {
   $("help").hidden = view !== "help";
   document.querySelector(".foot").hidden = inWizard;
   for (const el of document.querySelectorAll(".filters")) el.hidden = view !== "list";
-  renderRepoFilter();
+  if (view !== "list") closeSearchPanel();
+  renderSearchControls();
   if (view === "welcome") renderWelcome();
   else if (view === "setup") renderSetup();
   else if (view === "accounts") renderAccounts();
@@ -272,16 +299,204 @@ function render() {
   renderFooter(view);
 }
 
-function renderRepoFilter() {
-  const select = $("repo-filter");
-  const prs = (state.data?.prs || []).filter((pr) => settings.provider === "all" || pr.provider === settings.provider);
-  const options = repositoryOptions(prs);
-  if (settings.repo && !options.some((o) => o.value === settings.repo))
-    options.unshift({ value: settings.repo, label: "Selected repository (unavailable)" });
-  select.replaceChildren(h("option", { value: "" }, "All repositories"), ...options.map((o) => h("option", { value: o.value }, o.label)));
-  select.value = settings.repo || "";
-  select.title = select.selectedOptions[0]?.textContent || "All repositories";
-  select.disabled = !options.length;
+function closeSearchPanel() {
+  state.searchOpen = false;
+  state.panelIndex = -1;
+  $("search-panel").hidden = true;
+  $("search").setAttribute("aria-expanded", "false");
+}
+
+function openSearchPanel() {
+  state.searchOpen = true;
+  state.panelIndex = -1;
+  renderSearchPanel();
+}
+
+function selectProviderFilter(provider) {
+  settings.provider = provider;
+  if (provider !== "all" && settings.repo) {
+    const match = (state.data?.prs || []).find((pr) => pr.role === "author" && pr.repoUrl === settings.repo);
+    if (match && match.provider !== provider) settings.repo = "";
+  }
+  saveSettings();
+  state.cursor = -1;
+  state.panelIndex = -1;
+  render();
+}
+
+function selectRepoFilter(option) {
+  const next = option && settings.repo !== option.value ? option.value : "";
+  settings.repo = next;
+  const q = state.query.trim().toLowerCase();
+  if (next && q && [option.repo, option.org, option.label].some((f) => f && f.toLowerCase().includes(q))) {
+    state.query = "";
+    $("search").value = "";
+  }
+  saveSettings();
+  state.cursor = -1;
+  closeSearchPanel();
+  render();
+}
+
+function clearAllFilters() {
+  state.query = "";
+  $("search").value = "";
+  settings.repo = "";
+  settings.provider = "all";
+  saveSettings();
+  state.cursor = -1;
+  closeSearchPanel();
+  render();
+}
+
+function renderSearchControls() {
+  const searchWrap = $("search").closest(".search");
+  const hasQuery = state.query.length > 0;
+  searchWrap.classList.toggle("has-query", hasQuery);
+  $("search-clear").hidden = !hasQuery;
+
+  const chipsEl = $("active-filters");
+  const chips = [];
+  if (settings.provider !== "all") {
+    chips.push(
+      h("span", { class: "filter-chip" },
+        providerBadge(settings.provider),
+        h("span", { class: "filter-chip-label" }, PROVIDER[settings.provider] || settings.provider),
+        h("button", {
+          class: "filter-chip-remove",
+          type: "button",
+          title: `Remove ${PROVIDER[settings.provider] || settings.provider} filter`,
+          "aria-label": `Remove ${PROVIDER[settings.provider] || settings.provider} filter`,
+          onclick: () => selectProviderFilter("all"),
+        }, icon("close")),
+      ),
+    );
+  }
+  if (settings.repo) {
+    const allRepos = repositoryOptions(state.data?.prs || []);
+    const selected = allRepos.find((o) => o.value === settings.repo);
+    const label = selected ? selected.repo : "Selected repository";
+    const title = selected ? selected.label : "Selected repository (unavailable)";
+    chips.push(
+      h("span", { class: "filter-chip", title },
+        selected ? providerBadge(selected.provider) : null,
+        h("span", { class: "filter-chip-label" }, label),
+        h("button", {
+          class: "filter-chip-remove",
+          type: "button",
+          title: `Remove ${label} filter`,
+          "aria-label": `Remove ${label} filter`,
+          onclick: () => { settings.repo = ""; saveSettings(); state.cursor = -1; render(); },
+        }, icon("close")),
+      ),
+    );
+  }
+  if (chips.length > 1) {
+    chips.push(h("button", { class: "filter-clear-all", type: "button", onclick: clearAllFilters }, "Clear all"));
+  }
+  chipsEl.hidden = chips.length === 0;
+  chipsEl.replaceChildren(...chips);
+
+  if (state.searchOpen) renderSearchPanel();
+  else $("search-panel").hidden = true;
+}
+
+function renderSearchPanel() {
+  const panel = $("search-panel");
+  if (!state.searchOpen || activeView() !== "list" || !state.data) {
+    panel.hidden = true;
+    $("search").setAttribute("aria-expanded", "false");
+    return;
+  }
+
+  const authored = (state.data.prs || []).filter((pr) => pr.role === "author");
+  const ghCount = authored.filter((pr) => pr.provider === "github").length;
+  const adoCount = authored.filter((pr) => pr.provider === "ado").length;
+  const scopedPrs = authored.filter((pr) => settings.provider === "all" || pr.provider === settings.provider);
+  const allOptions = repositoryOptions(scopedPrs);
+  const query = state.query.trim();
+  const repos = filterRepositoryOptions(allOptions, query);
+
+  const showProviders = !query && ((ghCount > 0 && adoCount > 0) || settings.provider !== "all");
+  if (!showProviders && repos.length === 0) {
+    panel.hidden = true;
+    $("search").setAttribute("aria-expanded", "false");
+    return;
+  }
+
+  if (state.panelIndex >= repos.length) state.panelIndex = repos.length - 1;
+
+  const sections = [];
+  if (showProviders) {
+    const pills = [
+      { id: "all", label: "All", count: authored.length },
+      { id: "github", label: "GitHub", count: ghCount },
+      { id: "ado", label: "Azure DevOps", count: adoCount },
+    ].filter((p) => p.id === "all" || p.count > 0 || settings.provider === p.id);
+
+    sections.push(
+      h("div", { class: "search-panel-section" },
+        h("div", { class: "search-panel-head" }, h("span", {}, "Source")),
+        h("div", { class: "provider-pills" },
+          ...pills.map((p) =>
+            h("button", {
+              class: `provider-pill${settings.provider === p.id ? " active" : ""}`,
+              type: "button",
+              onclick: () => selectProviderFilter(p.id),
+            },
+            p.id !== "all" ? providerBadge(p.id) : null,
+            p.label,
+            h("span", { class: "pill-count" }, String(p.count))),
+          ),
+        ),
+      ),
+    );
+  }
+
+  if (repos.length > 0) {
+    sections.push(
+      h("div", { class: "search-panel-section" },
+        h("div", { class: "search-panel-head" },
+          h("span", {}, query ? "Matching repositories" : "Repositories"),
+          settings.repo
+            ? h("button", { class: "link", type: "button", onclick: () => selectRepoFilter(null) }, "Show all")
+            : null,
+        ),
+        h("div", { class: "repo-list" },
+          ...repos.map((opt, idx) => {
+            const isSelected = settings.repo === opt.value;
+            const isActive = idx === state.panelIndex;
+            return h("button", {
+              class: `repo-option${isSelected ? " selected" : ""}${isActive ? " active" : ""}`,
+              type: "button",
+              role: "option",
+              "aria-selected": String(isSelected),
+              title: opt.label,
+              onmouseenter: () => { state.panelIndex = idx; updatePanelActive(); },
+              onclick: () => selectRepoFilter(opt),
+            },
+            providerBadge(opt.provider),
+            h("span", { class: "repo-option-text" },
+              h("span", { class: "repo-option-name" }, opt.repo || opt.label),
+              opt.org ? h("span", { class: "repo-option-org" }, opt.org) : null,
+            ),
+            h("span", { class: "repo-option-count" }, String(opt.count)),
+            isSelected ? h("span", { class: "repo-option-check", "aria-hidden": "true" }, "✓") : null);
+          }),
+        ),
+      ),
+    );
+  }
+
+  panel.replaceChildren(...sections);
+  panel.hidden = false;
+  $("search").setAttribute("aria-expanded", "true");
+}
+
+function updatePanelActive() {
+  const opts = [...$("search-panel").querySelectorAll(".repo-option")];
+  opts.forEach((el, i) => el.classList.toggle("active", i === state.panelIndex));
+  if (state.panelIndex >= 0) opts[state.panelIndex]?.scrollIntoView({ block: "nearest" });
 }
 
 function renderList() {
@@ -307,10 +522,12 @@ function renderList() {
       ? ["No matching pull requests", `Nothing matches "${state.query}".`]
       : settings.repo
         ? ["No matching pull requests", "No open pull requests in this repository."]
-        : ["You're all caught up", "Open pull requests you create will show up here."];
+        : settings.provider !== "all"
+          ? ["No matching pull requests", `No open ${PROVIDER[settings.provider] || settings.provider} pull requests.`]
+          : ["You're all caught up", "Open pull requests you create will show up here."];
     const extraActions = [];
-    if (state.query || settings.repo) {
-      extraActions.push(h("button", { class: "btn", onclick: () => { state.query = ""; $("search").value = ""; settings.repo = ""; saveSettings(); render(); } }, "Clear filters"));
+    if (state.query || settings.repo || settings.provider !== "all") {
+      extraActions.push(h("button", { class: "btn", onclick: clearAllFilters }, "Clear filters"));
     } else {
       const ghCount = accounts.filter((a) => a.provider === "github").length;
       const adoCount = accounts.filter((a) => a.provider === "ado").length;
@@ -902,13 +1119,48 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Escape") {
     if (!$("status-tooltip").hidden) return hideStatusTooltip();
+    if (!$("search-panel").hidden) { e.preventDefault(); return closeSearchPanel(); }
     if (state.view === "accounts" || state.view === "help" || ((state.view === "setup" || state.view === "welcome") && !needsSetup(state.data))) return closeSubView();
     if (state.query) { $("search").value = ""; state.query = ""; return render(); }
     if (state.expanded) { state.expanded = null; return renderList(); }
     return send({ type: "hide" });
   }
   if (e.target === $("search")) {
-    if (e.key === "ArrowDown") { e.preventDefault(); $("search").blur(); moveCursor(1); }
+    const panelVisible = !$("search-panel").hidden;
+    const opts = panelVisible ? [...$("search-panel").querySelectorAll(".repo-option")] : [];
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (opts.length) {
+        state.panelIndex = (state.panelIndex + 1) % opts.length;
+        updatePanelActive();
+      } else {
+        closeSearchPanel();
+        $("search").blur();
+        moveCursor(1);
+      }
+    } else if (e.key === "ArrowUp" && opts.length) {
+      e.preventDefault();
+      state.panelIndex = state.panelIndex <= 0 ? opts.length - 1 : state.panelIndex - 1;
+      updatePanelActive();
+    } else if (e.key === "Enter" && panelVisible) {
+      if (state.panelIndex >= 0 && opts[state.panelIndex]) {
+        e.preventDefault();
+        opts[state.panelIndex].click();
+      } else {
+        closeSearchPanel();
+      }
+    } else if (e.key === "Backspace" && !$("search").value) {
+      if (settings.repo) {
+        e.preventDefault();
+        settings.repo = "";
+        saveSettings();
+        state.cursor = -1;
+        render();
+      } else if (settings.provider !== "all") {
+        e.preventDefault();
+        selectProviderFilter("all");
+      }
+    }
     return;
   }
   if (e.target.closest?.("input, textarea")) return;
@@ -985,7 +1237,7 @@ function prMenuItems(pr) {
 
 $("more").addEventListener("click", (e) => {
   const r = e.currentTarget.getBoundingClientRect();
-  const pick = (p) => () => { settings.provider = p; saveSettings(); state.cursor = -1; render(); };
+  const pick = (p) => () => selectProviderFilter(p);
   const items = [
     { header: "Show" },
     { label: "All", checked: settings.provider === "all", run: pick("all") },
@@ -1012,8 +1264,25 @@ $("more").addEventListener("click", (e) => {
   showMenu(items, r.right - 200, r.bottom + 4);
 });
 
-$("search").addEventListener("input", (e) => { state.query = e.target.value; state.cursor = -1; render(); });
-$("repo-filter").addEventListener("change", (e) => { settings.repo = e.target.value; saveSettings(); state.cursor = -1; render(); });
+$("search").addEventListener("focus", () => openSearchPanel());
+$("search").addEventListener("click", () => { if (!state.searchOpen) openSearchPanel(); });
+$("search").addEventListener("blur", () => closeSearchPanel());
+$("search").addEventListener("input", (e) => {
+  state.query = e.target.value;
+  state.cursor = -1;
+  state.searchOpen = true;
+  state.panelIndex = -1;
+  render();
+});
+$("search-clear").addEventListener("click", () => {
+  state.query = "";
+  $("search").value = "";
+  state.cursor = -1;
+  render();
+  $("search").focus();
+});
+$("search-panel").addEventListener("mousedown", (e) => e.preventDefault());
+document.addEventListener("mousedown", (e) => { if (!e.target.closest(".filters")) closeSearchPanel(); });
 $("refresh").addEventListener("click", () => refresh(true));
 $("help-btn").addEventListener("click", () => (activeView() === "help" ? closeSubView() : openView("help")));
 
@@ -1055,6 +1324,7 @@ const cmd = (who, text) =>
 
 let lastShown = 0;
 function onShown() {
+  closeSearchPanel();
   if (Date.now() - state.loadedAt > 60000) refresh(false);
   else renderFooter();
   if (Date.now() - lastShown > 5 * 60000) { state.expanded = null; state.cursor = -1; render(); }
@@ -1073,6 +1343,7 @@ function setDemo(mode, view) {
 
 setInterval(renderFooter, 30000);
 setInterval(() => { if (!document.hidden) refresh(false); }, 5 * 60000);
+if (new URLSearchParams(location.search).has("dev") && $("dev-badge")) $("dev-badge").hidden = false;
 if (demo) document.body.classList.toggle("demo-frame", !new URLSearchParams(location.search).has("fill"));
 send({ type: "clientReady", demo });
 render();

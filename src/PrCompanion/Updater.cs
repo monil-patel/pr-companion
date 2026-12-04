@@ -23,7 +23,7 @@ internal static class Updater
                 _ => throw new PlatformNotSupportedException("Updates require x64 or ARM64 Windows."),
             },
             AssetExtensionFilter = ".zip",
-            InstallUpdateSingleFileExecutableName = app.Id,
+            InstallUpdateSingleFileExecutableName = "PrCompanion",
         };
 
     internal static void ValidateArchive(string path, string exeId = "PrCompanion")
@@ -36,7 +36,7 @@ internal static class Updater
     public static async Task CheckAsync(AppInfo app, bool interactive)
     {
         if (busy) return;
-        if (!interactive && (Debugger.IsAttached || Environment.GetEnvironmentVariable("PR_COMPANION_DISABLE_UPDATES") == "1"))
+        if (!interactive && (app.IsDev || Debugger.IsAttached || Environment.GetEnvironmentVariable("PR_COMPANION_DISABLE_UPDATES") == "1"))
             return;
 
         busy = true;

@@ -10,6 +10,7 @@ const end = source.indexOf("// ---------- state ----------", start);
 assert.ok(start >= 0 && end > start, "Status logic must be present");
 const getStatus = vm.runInNewContext(`${source.slice(start, end)}\nstatus;`);
 const getRepositories = vm.runInNewContext(`${source.slice(start, end)}\nrepositoryOptions;`);
+const filterRepositories = vm.runInNewContext(`${source.slice(start, end)}\nfilterRepositoryOptions;`);
 const screenHelpers = vm.runInNewContext(
   `${source.slice(start, end)}\n({ providerStatus, needsSetup, bannerFailures });`,
 );
@@ -74,10 +75,29 @@ test("lists each authored repository once and distinguishes providers and hosts"
     { role: "reviewer", provider: "github", repoUrl: "https://github.com/acme/other", org: "acme", repo: "other" },
   ]);
   assert.equal(repos.length, 3);
+  assert.equal(repos.find((repo) => repo.value === "https://github.com/acme/app").count, 2);
   assert.ok(
     repos.find((repo) => repo.value === "https://github.com/acme/app").label.includes("https://github.com/acme/app"),
   );
   assert.equal(repos.find((repo) => repo.value.includes("dev.azure.com")).label, "app · project (Azure DevOps)");
+});
+
+test("ranks repositories by count at rest and prioritizes prefix matches while typing", () => {
+  const options = getRepositories([
+    { role: "author", provider: "github", repoUrl: "https://github.com/acme/alpha", org: "acme", repo: "alpha" },
+    { role: "author", provider: "github", repoUrl: "https://github.com/acme/companion", org: "acme", repo: "companion" },
+    { role: "author", provider: "github", repoUrl: "https://github.com/acme/pr-companion", org: "acme", repo: "pr-companion" },
+    { role: "author", provider: "github", repoUrl: "https://github.com/acme/pr-companion", org: "acme", repo: "pr-companion" },
+  ]);
+  assert.deepEqual(
+    Array.from(filterRepositories(options, ""), (o) => o.repo),
+    ["pr-companion", "alpha", "companion"],
+  );
+  assert.deepEqual(
+    Array.from(filterRepositories(options, "comp"), (o) => o.repo),
+    ["companion", "pr-companion"],
+  );
+  assert.deepEqual(Array.from(filterRepositories(options, "no-such-repo")), []);
 });
 
 test("combines the repository filter with provider and search filters", () => {

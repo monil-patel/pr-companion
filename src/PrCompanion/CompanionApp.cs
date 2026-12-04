@@ -1,18 +1,19 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Win32;
 
 namespace PrCompanion;
 
-internal sealed record AppInfo(string Name, string Id, string OpenLabel, Keys Hotkey, string VirtualHost, Assembly Resources)
+internal sealed record AppInfo(string Name, string Id, string OpenLabel, Keys Hotkey, string VirtualHost, Assembly Resources, bool IsDev = false)
 {
     public string DataFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Id, "WebView2");
 
     public Icon LoadIcon()
     {
-        using var stream = Resources.GetManifestResourceStream("app.ico");
-        return stream is null ? SystemIcons.Application : new Icon(stream);
+        using var stream = Resources.GetManifestResourceStream(IsDev ? "app-dev.ico" : "app.ico");
+        return stream is null ? (Icon)SystemIcons.Application.Clone() : new Icon(stream);
     }
 }
 
@@ -20,6 +21,8 @@ internal static class CompanionApp
 {
     public static void Run(AppInfo app, Action<PopupForm> configure)
     {
+        // Keep prod and dev builds as distinct taskbar icons when running side by side.
+        _ = SetCurrentProcessExplicitAppUserModelID($"MonilPatel.{app.Id}");
         using var mutex = new Mutex(true, $@"Local\{app.Id}", out var first);
         using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\{app.Id}.Show");
         if (!first) { showSignal.Set(); return; }
@@ -28,9 +31,12 @@ internal static class CompanionApp
         ApplicationConfiguration.Initialize();
         var launchPoint = Cursor.Position;
         var background = Environment.GetCommandLineArgs().Contains("--background");
-        AppLog.Write("app.start", new { version = Application.ProductVersion, directory = AppContext.BaseDirectory });
+        AppLog.Write("app.start", new { id = app.Id, version = Application.ProductVersion, directory = AppContext.BaseDirectory });
         Application.Run(new TrayContext(app, configure, showSignal, exitSignal, background ? null : launchPoint));
     }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
 }
 
 internal sealed class TrayContext : ApplicationContext

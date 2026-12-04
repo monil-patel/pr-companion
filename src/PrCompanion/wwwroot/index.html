@@ -9,7 +9,10 @@
   <body>
     <div id="app" class="app">
       <header class="top">
-        <h1 id="page-title" class="title">My pull requests</h1>
+        <div class="title-group">
+          <h1 id="page-title" class="title">My pull requests</h1>
+          <span id="dev-badge" class="dev-badge" hidden><span class="dev-dot" aria-hidden="true"></span>(dev)</span>
+        </div>
         <button id="refresh" class="icon-btn" title="Refresh (R)" aria-label="Refresh">
           <svg viewBox="0 0 20 20"><path d="M10 3.5a6.5 6.5 0 0 1 5.6 3.2V4.5a.5.5 0 0 1 1 0v3.75a.5.5 0 0 1-.5.5h-3.75a.5.5 0 0 1 0-1h2.4A5.5 5.5 0 1 0 15.5 10a.5.5 0 0 1 1 0A6.5 6.5 0 1 1 10 3.5Z" /></svg>
         </button>
@@ -23,10 +26,14 @@
 
       <div class="filters">
         <div class="search">
-          <input id="search" type="search" placeholder="Search" aria-label="Search pull requests" autocomplete="off" />
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8.5 3a5.5 5.5 0 0 1 4.38 8.83l4.15 4.15a.75.75 0 0 1-1.06 1.06l-4.15-4.15A5.5 5.5 0 1 1 8.5 3Zm0 1.5a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z" /></svg>
+          <input id="search" type="search" placeholder="Search PRs, repos, branches…" aria-label="Search pull requests" aria-expanded="false" aria-controls="search-panel" autocomplete="off" />
+          <button id="search-clear" class="search-clear" type="button" title="Clear search" aria-label="Clear search" hidden>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.28 4.22a.75.75 0 0 0-1.06 1.06L8.94 10l-4.72 4.72a.75.75 0 1 0 1.06 1.06L10 11.06l4.72 4.72a.75.75 0 1 0 1.06-1.06L11.06 10l4.72-4.72a.75.75 0 0 0-1.06-1.06L10 8.94 5.28 4.22Z" /></svg>
+          </button>
+          <svg class="search-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M8.5 3a5.5 5.5 0 0 1 4.38 8.83l4.15 4.15a.75.75 0 0 1-1.06 1.06l-4.15-4.15A5.5 5.5 0 1 1 8.5 3Zm0 1.5a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z" /></svg>
         </div>
-        <select id="repo-filter" aria-label="Filter by repository"><option value="">All repositories</option></select>
+        <div id="active-filters" class="active-filters" hidden></div>
+        <div id="search-panel" class="search-panel" role="listbox" aria-label="Filter pull requests" hidden></div>
       </div>
 
       <div id="banner" class="infobar" role="status" hidden></div>

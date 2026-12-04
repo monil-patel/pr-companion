@@ -5,6 +5,16 @@ namespace PrCompanion;
 
 internal static class Program
 {
+#if DEBUG
+    private static readonly AppInfo App = new(
+        Name: "PR Companion (Dev)",
+        Id: "PrCompanion.Dev",
+        OpenLabel: "Open PRs (Dev)",
+        Hotkey: Keys.D,
+        VirtualHost: "app.prcompanion",
+        Resources: typeof(Program).Assembly,
+        IsDev: true);
+#else
     private static readonly AppInfo App = new(
         Name: "PR Companion",
         Id: "PrCompanion",
@@ -12,6 +22,7 @@ internal static class Program
         Hotkey: Keys.P,
         VirtualHost: "app.prcompanion",
         Resources: typeof(Program).Assembly);
+#endif
 
     [STAThread]
     private static void Main()
