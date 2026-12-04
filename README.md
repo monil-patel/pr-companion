@@ -4,7 +4,18 @@ A read-only Windows taskbar flyout that shows your GitHub and Azure DevOps pull 
 
 ![PR Companion](docs/screenshot.png)
 
-## Run
+## Install
+
+Download the ZIP for your Windows architecture (`win-x64` or `win-arm64`) from [Releases](https://github.com/monil-patel/pr-companion/releases/latest).
+
+1. Unzip to a permanent folder (for example `%LOCALAPPDATA%\Programs\PrCompanion`).
+2. Run `PrCompanion.exe`.
+3. Right-click the taskbar button and select **Pin to taskbar**.
+4. Right-click the tray icon to enable **Start with Windows** or **Check for updates...**.
+
+PR Companion is self-contained and checks GitHub Releases for updates automatically after startup. No .NET install is required. Install the WebView2 Runtime if it is not already on your PC, plus `gh` and/or `az` CLI.
+
+## Build from source
 
 Install the .NET 8 SDK, the WebView2 Runtime, GitHub CLI, and Azure CLI. The GitHub CLI must support `gh auth status --json hosts`.
 

@@ -56,6 +56,7 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add("Refresh", null, (_, _) => popup?.RequestRefresh());
         menu.Items.Add(startup);
         menu.Items.Add("Open log", null, (_, _) => OpenLog());
+        menu.Items.Add("Check for updates...", null, async (_, _) => await Updater.CheckAsync(app, interactive: true));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => ExitThread());
 
@@ -66,6 +67,7 @@ internal sealed class TrayContext : ApplicationContext
         showWait = ThreadPool.RegisterWaitForSingleObject(showSignal, (_, _) => sync.Post(_ => popup?.ShowPopup(Cursor.Position), null), null, -1, false);
         exitWait = ThreadPool.RegisterWaitForSingleObject(exitSignal, (_, _) => sync.Post(_ => ExitThread(), null), null, -1, true);
         _ = StartAsync(showAt);
+        _ = Updater.CheckAsync(app, interactive: false);
     }
 
     private async Task StartAsync(Point? showAt)

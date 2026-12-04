@@ -7,6 +7,8 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <Title>PR Companion</Title>
     <Product>PR Companion</Product>
+    <Version>0.1.0</Version>
+    <Authors>Monil Patel</Authors>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <PublishSingleFile>true</PublishSingleFile>
@@ -17,6 +19,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
     <InternalsVisibleTo Include="PrCompanion.Tests" />
+    <PackageReference Include="Updatum" Version="1.4.0" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
