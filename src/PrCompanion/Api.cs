@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -8,21 +9,48 @@ internal static class Api
 {
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(45) };
 
-    public static async Task<JsonDocument> GetAsync(string url, string token, bool github = false)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        Prepare(request, token, github);
-        return await SendAsync(request);
-    }
+    public static Task<JsonDocument> GetAsync(string url, string token, bool github = false) =>
+        RetryTransientAsync(async () =>
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            Prepare(request, token, github);
+            return await SendAsync(request);
+        });
 
-    public static async Task<(JsonDocument Document, List<string> Warnings)> GraphQlAsync(string url, string token, string query, object variables)
+    public static Task<(JsonDocument Document, List<string> Warnings)> GraphQlAsync(string url, string token, string query, object variables) =>
+        RetryTransientAsync(async () =>
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, url);
+            Prepare(request, token, true);
+            request.Content = JsonContent.Create(new { query, variables });
+            var doc = await SendAsync(request);
+            try { return (doc, GraphQlWarnings(doc.RootElement)); }
+            catch { doc.Dispose(); throw; }
+        });
+
+    internal static bool IsTransient(Exception error) => error switch
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, url);
-        Prepare(request, token, true);
-        request.Content = JsonContent.Create(new { query, variables });
-        var doc = await SendAsync(request);
-        try { return (doc, GraphQlWarnings(doc.RootElement)); }
-        catch { doc.Dispose(); throw; }
+        TimeoutException => true,
+        HttpRequestException { StatusCode: null or HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests } => true,
+        HttpRequestException { StatusCode: >= HttpStatusCode.InternalServerError } => true,
+        _ => false
+    };
+
+    // Only retry fast transient HTTP errors immediately; timeouts already waited 45s-60s.
+    internal static bool IsFastRetryable(Exception error) =>
+        error is HttpRequestException && IsTransient(error);
+
+    internal static async Task<T> RetryTransientAsync<T>(Func<Task<T>> action, int delayMs = 1000)
+    {
+        try
+        {
+            return await action();
+        }
+        catch (Exception ex) when (IsFastRetryable(ex))
+        {
+            if (delayMs > 0) await Task.Delay(delayMs);
+            return await action();
+        }
     }
 
     internal static List<string> GraphQlWarnings(JsonElement root)
@@ -50,7 +78,8 @@ internal static class Api
         using (response)
         {
             if (!response.IsSuccessStatusCode)
-                throw new HttpRequestException($"{request.RequestUri!.Host} returned HTTP {(int)response.StatusCode} ({response.ReasonPhrase}).");
+                throw new HttpRequestException($"{request.RequestUri!.Host} returned HTTP {(int)response.StatusCode} ({response.ReasonPhrase}).",
+                    null, response.StatusCode);
             return await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
         }
     }

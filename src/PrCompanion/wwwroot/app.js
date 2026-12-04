@@ -220,6 +220,11 @@ function bannerFailures(data) {
   );
 }
 
+function staleProviders(data) {
+  if (!data || needsSetup(data)) return [];
+  return Object.entries(data.providers || {}).filter(([, p]) => p && p.status === "stale");
+}
+
 // ---------- state ----------
 const settings = JSON.parse(localStorage.getItem("prc.settings") || "null") || { provider: "all" };
 const queryParams = new URLSearchParams(location.search);
@@ -697,12 +702,26 @@ function renderBanner(view = activeView()) {
 }
 
 function renderFooter(view = activeView()) {
+  const updated = $("updated");
+  updated.removeAttribute("title");
   if (view === "welcome") {
-    $("updated").textContent = state.loading ? "Checking your accounts…" : "Uses your local sign-in · Ctrl+Alt+P";
+    updated.textContent = state.loading ? "Checking your accounts…" : "Uses your local sign-in · Ctrl+Alt+P";
     $("filter").textContent = "";
     return;
   }
-  $("updated").textContent = state.loading ? "Refreshing…" : state.loadedAt ? `Updated ${ago(new Date(state.loadedAt).toISOString())}` : "";
+  const stale = view === "list" && !state.loading ? staleProviders(state.data) : [];
+  if (stale.length) {
+    const times = stale.map(([, p]) => p.lastSuccess).filter(Boolean).sort((a, b) => Date.parse(a) - Date.parse(b));
+    const when = times[0] ? ago(times[0]) : state.loadedAt ? ago(new Date(state.loadedAt).toISOString()) : "";
+    const names = stale.map(([id]) => PROVIDER[id] || id).join(", ");
+    const detail = stale.map(([id, p]) => `${PROVIDER[id] || id}: ${p.message || "Refresh delayed."}`).join("\n");
+    updated.replaceChildren(
+      when ? `Updated ${when} · ` : "",
+      h("span", { class: "foot-warn", title: detail }, `${names} retry pending`),
+    );
+  } else {
+    updated.textContent = state.loading ? "Refreshing…" : state.loadedAt ? `Updated ${ago(new Date(state.loadedAt).toISOString())}` : "";
+  }
   $("filter").textContent = view === "list" && settings.provider !== "all" ? `${PROVIDER[settings.provider]} only` : "";
 }
 
@@ -717,6 +736,7 @@ function statusPill(id) {
   const spec = {
     loading: ["Checking…", ""],
     ready: [count ? `Connected (${count})` : "Connected", "good"],
+    stale: ["Cached · retrying", "warn"],
     no_orgs: ["Add an organization", "warn"],
     signed_out: ["Not signed in", "warn"],
     not_installed: ["Needs CLI", "bad"],

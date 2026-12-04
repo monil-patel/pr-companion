@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 
 namespace PrCompanion;
@@ -5,6 +6,7 @@ namespace PrCompanion;
 internal sealed class GitHubProvider
 {
     private readonly Dictionary<string, (List<PullRequest> PullRequests, DateTimeOffset Time)> cache = new();
+    private readonly Dictionary<string, int> consecutiveFailures = new(StringComparer.OrdinalIgnoreCase);
 
     private const string Query = """
         query($search: String!, $after: String) {
@@ -35,11 +37,13 @@ internal sealed class GitHubProvider
         }
         """;
 
-    public async Task<ProviderResult> LoadAsync(AppSettings settings)
+    public async Task<ProviderResult> LoadAsync(AppSettings settings, bool force = false)
     {
         var prs = new List<PullRequest>();
         var accounts = new List<Account>();
         var errors = new List<string>();
+        var staleMessages = new List<string>();
+        var fixes = new HashSet<string>(StringComparer.Ordinal);
         var staleTimes = new List<DateTimeOffset>();
         if (!Cli.IsAvailable("gh"))
             return new ProviderResult(prs, accounts, new ProviderState(false, "GitHub CLI (gh) is not installed.", "winget install GitHub.cli", null, "not_installed"));
@@ -48,6 +52,7 @@ internal sealed class GitHubProvider
         try
         {
             using var status = JsonDocument.Parse(await Cli.RunAsync("gh", "auth", "status", "--json", "hosts"));
+            consecutiveFailures["github:status"] = 0;
             foreach (var host in status.RootElement.GetProperty("hosts").EnumerateObject())
             {
                 foreach (var entry in SelectAccounts(host.Value))
@@ -66,6 +71,7 @@ internal sealed class GitHubProvider
                         var token = await Cli.RunAsync("gh", TokenArguments(host.Name, login, entry.Flag("active")));
                         var (result, warnings) = await FetchAsync(host.Name, login, label, token);
                         cache[id] = (result, DateTimeOffset.UtcNow);
+                        consecutiveFailures[id] = 0;
                         prs.AddRange(result);
                         if (warnings.Count > 0) errors.Add($"{label}: {string.Join("; ", warnings.Distinct())}");
                         accounts.Add(new Account(id, "github", label, warnings.Count == 0, true,
@@ -73,12 +79,38 @@ internal sealed class GitHubProvider
                     }
                     catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception or JsonException)
                     {
-                        errors.Add($"{label}: {ex.Message}");
-                        accounts.Add(new Account(id, "github", label, false, true, ex.Message));
-                        if (cache.TryGetValue(id, out var saved))
+                        var transient = Api.IsTransient(ex);
+                        var hasCache = cache.TryGetValue(id, out var saved);
+                        var failures = AzureDevOpsProvider.RecordFailure(consecutiveFailures, id, transient);
+                        var suppressed = AzureDevOpsProvider.ShouldSuppressBanner(transient, hasCache, failures);
+
+                        AppLog.Write("github.load.error", new
+                        {
+                            account = label,
+                            errorType = ex.GetType().Name,
+                            error = ex.Message,
+                            transient,
+                            consecutiveFailures = failures,
+                            suppressed
+                        });
+
+                        if (hasCache)
                         {
                             prs.AddRange(saved.PullRequests);
                             staleTimes.Add(saved.Time);
+                        }
+
+                        if (suppressed)
+                        {
+                            staleMessages.Add($"{label}: {ex.Message}");
+                            accounts.Add(new Account(id, "github", label, true, true, "All repositories"));
+                        }
+                        else
+                        {
+                            errors.Add($"{label}: {ex.Message}");
+                            var fix = SignInFix(ex);
+                            if (fix is not null) fixes.Add(fix);
+                            accounts.Add(new Account(id, "github", label, false, true, ex.Message, fix));
                         }
                     }
                 }
@@ -87,21 +119,65 @@ internal sealed class GitHubProvider
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or TimeoutException or JsonException)
         {
             signedOut = ex.Message.Contains("not logged into", StringComparison.OrdinalIgnoreCase);
-            if (!signedOut) errors.Add($"GitHub accounts: {ex.Message}");
-            foreach (var (id, saved) in cache.Where(c => !settings.DisabledAccounts.Contains(c.Key, StringComparer.OrdinalIgnoreCase)))
+            var cachedEntries = cache.Where(c => !settings.DisabledAccounts.Contains(c.Key, StringComparer.OrdinalIgnoreCase)).ToList();
+            foreach (var (_, saved) in cachedEntries)
             {
                 prs.AddRange(saved.PullRequests);
                 staleTimes.Add(saved.Time);
+            }
+            if (!signedOut)
+            {
+                var transient = Api.IsTransient(ex);
+                var failures = AzureDevOpsProvider.RecordFailure(consecutiveFailures, "github:status", transient);
+                var suppressed = AzureDevOpsProvider.ShouldSuppressBanner(transient, cachedEntries.Count > 0, failures);
+                AppLog.Write("github.load.error", new
+                {
+                    account = "status",
+                    errorType = ex.GetType().Name,
+                    error = ex.Message,
+                    transient,
+                    consecutiveFailures = failures,
+                    suppressed
+                });
+                if (suppressed)
+                {
+                    staleMessages.Add($"GitHub accounts: {ex.Message}");
+                    foreach (var (id, _) in cachedEntries)
+                    {
+                        var parts = id.Split(':', 3);
+                        var label = parts.Length == 3 ? $"{parts[2]} · {parts[1]}" : id;
+                        accounts.Add(new Account(id, "github", label, true, true, "All repositories"));
+                    }
+                }
+                else
+                {
+                    errors.Add($"GitHub accounts: {ex.Message}");
+                    var fix = SignInFix(ex);
+                    if (fix is not null) fixes.Add(fix);
+                }
             }
         }
         var noAccounts = accounts.Count == 0 && (errors.Count == 0 || signedOut);
         if (noAccounts)
             return new ProviderResult(prs, accounts, new ProviderState(false, "No GitHub accounts are signed in.", "gh auth login",
                 staleTimes.Count > 0 ? staleTimes.Min() : null, "signed_out"));
-        return new ProviderResult(prs, accounts, errors.Count == 0
-            ? new ProviderState(true, Status: "ready")
-            : new ProviderState(false, string.Join(" ", errors), "gh auth login",
+        if (errors.Count > 0)
+            return new ProviderResult(prs, accounts, new ProviderState(false, string.Join(" ", errors),
+                fixes.Count > 0 ? string.Join(" && ", fixes) : null,
                 staleTimes.Count > 0 ? staleTimes.Min() : null, "error"));
+        if (staleMessages.Count > 0)
+            return new ProviderResult(prs, accounts, new ProviderState(true, string.Join(" ", staleMessages), null,
+                staleTimes.Count > 0 ? staleTimes.Min() : null, "stale"));
+        return new ProviderResult(prs, accounts, new ProviderState(true, Status: "ready"));
+    }
+
+    internal static string? SignInFix(Exception error)
+    {
+        var requiresSignIn = error is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized }
+            || error is InvalidOperationException && (
+                error.Message.Contains("gh auth login", StringComparison.OrdinalIgnoreCase)
+                || error.Message.Contains("not logged into", StringComparison.OrdinalIgnoreCase));
+        return requiresSignIn ? "gh auth login" : null;
     }
 
     internal static IEnumerable<JsonElement> SelectAccounts(JsonElement host) =>
