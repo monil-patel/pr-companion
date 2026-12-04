@@ -34,10 +34,33 @@ internal static class Program
         var opLock = new SemaphoreSlim(1, 1);
         ProviderResult? lastGithub = null;
         ProviderResult? lastAdo = null;
+        Updater.ChannelSource = () => settings.UpdateChannel;
 
         CompanionApp.Run(App, popup => popup.AppMessage = async (type, m) =>
         {
             var id = m.TryGetProperty("id", out var idEl) && idEl.TryGetInt32(out var num) ? num : (int?)null;
+            switch (type)
+            {
+                case "about":
+                    popup.Post(new
+                    {
+                        type = "data",
+                        id,
+                        version = Updater.CurrentVersionLabel(App),
+                        channel = Updater.NormalizeChannel(settings.UpdateChannel),
+                        isDev = App.IsDev,
+                    });
+                    return;
+                case "checkForUpdates":
+                    var check = await Updater.QueryAsync(App);
+                    popup.Post(new { type = "data", id, update = check });
+                    return;
+                case "installUpdate":
+                    await Updater.InstallAsync(App);
+                    popup.Post(new { type = "data", id });
+                    return;
+            }
+
             if (type is "suggestReviewerGroups" or "searchReviewerGroups")
             {
                 AdoOrganization org;
@@ -132,6 +155,10 @@ internal static class Program
                         MutateSettings(store, settings, () => RemoveReviewerGroup(settings, m.Text("organization"), m.Text("groupId")));
                         popup.Post(new { type = "data", id });
                         break;
+                    case "setUpdateChannel":
+                        MutateSettings(store, settings, () => settings.UpdateChannel = Updater.NormalizeChannel(m.Text("channel")));
+                        popup.Post(new { type = "data", id, channel = settings.UpdateChannel });
+                        break;
                     default:
                         throw new InvalidOperationException("Unknown app request.");
                 }
@@ -222,6 +249,7 @@ internal static class Program
             var old = JsonSerializer.Deserialize<AppSettings>(saved, SettingsStore.JsonOptions)!;
             settings.DisabledAccounts = old.DisabledAccounts;
             settings.Organizations = old.Organizations;
+            settings.UpdateChannel = old.UpdateChannel;
             throw;
         }
     }

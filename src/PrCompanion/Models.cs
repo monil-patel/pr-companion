@@ -4,6 +4,7 @@ internal sealed class AppSettings
 {
     public List<string> DisabledAccounts { get; set; } = [];
     public List<AdoOrganization> Organizations { get; set; } = [];
+    public string UpdateChannel { get; set; } = Updater.Stable;
 }
 
 internal sealed class AdoOrganization
