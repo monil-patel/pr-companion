@@ -11,6 +11,7 @@ namespace PrCompanion;
 internal sealed class PopupForm : Form
 {
     private const int HotkeyId = 1, WmHotkey = 0x0312, WmSysCommand = 0x0112, ScMinimize = 0xF020, ScRestore = 0xF120;
+    private const int PopupWidth = 448, PopupHeight = 728;
     private readonly WebView2 view = new() { Dock = DockStyle.Fill };
     private readonly AppInfo app;
     private readonly string origin;
@@ -65,7 +66,7 @@ internal sealed class PopupForm : Form
     {
         Opacity = 0;
         Location = new Point(-20000, -20000);
-        Size = new Size(380, 640);
+        Size = new Size(PopupWidth, PopupHeight);
         Show();
         await view.EnsureCoreWebView2Async(env);
         var cw = view.CoreWebView2;
@@ -128,8 +129,8 @@ internal sealed class PopupForm : Form
     {
         var scale = (dpi > 0 ? dpi : 96) / 96.0;
         var margin = (int)Math.Round(8 * scale);
-        var w = Math.Min((int)Math.Round(380 * scale), Math.Max(1, workingArea.Width - margin * 2));
-        var h = Math.Min((int)Math.Round(640 * scale), Math.Max(1, workingArea.Height - margin * 2));
+        var w = Math.Min((int)Math.Round(PopupWidth * scale), Math.Max(1, workingArea.Width - margin * 2));
+        var h = Math.Min((int)Math.Round(PopupHeight * scale), Math.Max(1, workingArea.Height - margin * 2));
         var x = workingArea.Left > screenBounds.Left ? workingArea.Left + margin : workingArea.Right - w - margin;
         var y = workingArea.Top > screenBounds.Top ? workingArea.Top + margin : workingArea.Bottom - h - margin;
         if (anchor is { } p && IsTaskbarPoint(screenBounds, workingArea, p))

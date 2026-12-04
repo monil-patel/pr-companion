@@ -12,7 +12,7 @@ const getStatus = vm.runInNewContext(`${source.slice(start, end)}\nstatus;`);
 const getRepositories = vm.runInNewContext(`${source.slice(start, end)}\nrepositoryOptions;`);
 const filterRepositories = vm.runInNewContext(`${source.slice(start, end)}\nfilterRepositoryOptions;`);
 const screenHelpers = vm.runInNewContext(
-  `${source.slice(start, end)}\n({ providerStatus, needsSetup, bannerFailures, staleProviders, reviewBucketOf, unreviewedCount });`,
+  `${source.slice(start, end)}\n({ providerStatus, needsSetup, bannerFailures, staleProviders, reviewBucketOf, unreviewedCount, hiddenRuleFor, isPrHidden, badgeCount });`,
 );
 const renderStart = source.indexOf("// ---------- rendering ----------", end);
 assert.ok(renderStart > end, "Repository filtering must be present");
@@ -147,6 +147,7 @@ const renderContext = vm.createContext({
   }),
   icon: (name, cls) => ({ tag: "svg", props: { name, class: cls }, children: [] }),
   status: getStatus,
+  compactGroupName: vm.runInNewContext(`${source.slice(start, end)}\ncompactGroupName;`),
   state: { expanded: null },
   prDetailsErrors: new Map(),
   prDetailKey: (item) => `${item.key}@${item.updated}`,
@@ -196,14 +197,17 @@ function groupingView(savedSettings = {}) {
     URLSearchParams,
     h: renderContext.h,
     icon: renderContext.icon,
+    PROVIDER: renderContext.PROVIDER,
     $: (id) => ({ list, more })[id],
     demo: false,
     showMenu: (items) => { menu.items = items; },
     hideStatusTooltip: () => {},
     closeSearchPanel: () => {},
+    clearAllFilters: () => {},
     applyCursor: () => {},
     prRow: (item) => item.key,
     adoOrgsWithoutGroups: () => [],
+    toast: () => {},
   });
   vm.runInContext(source.slice(start, renderStart), context);
   vm.runInContext(source.slice(source.indexOf("function renderList()"), source.indexOf("const numberOf")), context);
@@ -232,7 +236,7 @@ test("keeps status groups and recently updated order by default", () => {
     renderedPr({ key: "new-zebra", repo: "zebra", updated: "2026-01-03T00:00:00Z" }),
   ]);
   assert.deepEqual(view.rows(), ["new-zebra", "old-alpha"]);
-  assert.ok(view.groups()[0].children.includes("Ready to merge"));
+  assert.ok(nodes(view.groups()[0]).some((node) => node.children.includes("Ready to merge")));
 });
 
 test("replaces status groups with repository groups on both tabs", () => {
@@ -248,7 +252,7 @@ test("replaces status groups with repository groups on both tabs", () => {
     ].map((item) => ({ ...item, role: tab === "review" ? "reviewer" : "author" }));
     view.render(items, tab);
     assert.deepEqual(view.rows(), ["alpha-ado", "alpha-new", "alpha-old", "alpha-draft", "alpha-other", "zebra"]);
-    assert.deepEqual(view.groups().map((group) => group.children[1]), [
+    assert.deepEqual(view.groups().map((group) => group.children[1].children[0].children[0]), [
       "alpha · acme (Azure DevOps)", "Alpha · acme (GitHub)", "alpha · other (GitHub)", "Zebra · acme (GitHub)",
     ]);
     assert.ok(view.groups()[1].children[2].children.includes("3"));
@@ -277,7 +281,7 @@ test("menu saves grouping, marks the active choice, and restores status groups",
   assert.equal(menu.find((item) => item.label === "Status").checked, false);
   menu.find((item) => item.label === "Status").run();
   assert.deepEqual(view.rows(), ["zebra", "alpha"]);
-  assert.ok(view.groups()[0].children.includes("Ready to merge"));
+  assert.ok(nodes(view.groups()[0]).some((node) => node.children.includes("Ready to merge")));
 });
 
 test("repository groups collapse independently and respect search and provider filters", () => {
@@ -297,6 +301,192 @@ test("repository groups collapse independently and respect search and provider f
   view.render(items);
   assert.deepEqual(view.rows(), ["gh"]);
   assert.equal(view.groups().length, 1);
+});
+
+test("review groups use compact names, separate dropdowns, and unique PR counts", () => {
+  const view = groupingView();
+  const groupName = "[TEAM FOUNDATION]\\ES Developer Productivity - Platform Reviewers";
+  const items = [
+    renderedPr({ key: "direct", role: "reviewer", reviewAssignment: "direct", requestedGroups: ["Core"] }),
+    renderedPr({ key: "shared", role: "reviewer", reviewAssignment: "group", requestedGroups: [groupName, "Core", "Core"] }),
+    renderedPr({ key: "core", role: "reviewer", reviewAssignment: "group", requestedGroups: ["Core"] }),
+    renderedPr({ key: "reviewed", role: "reviewer", reviewAssignment: "group", requestedGroups: ["Core"], myVote: "approved" }),
+    renderedPr({ key: "draft", role: "reviewer", reviewAssignment: "group", requestedGroups: ["Core"], draft: true }),
+  ];
+  view.render(items, "review");
+  assert.deepEqual(view.rows(), ["direct"]);
+  const groups = view.groups();
+  assert.equal(groups.length, 5);
+  assert.equal(groups[1].props["aria-expanded"], "false");
+  assert.equal(groups[1].children[1].children[0].children[0], "Core");
+  assert.equal(groups[1].children[2].children[0], "2");
+  assert.equal(groups[2].children[1].children[0].children[0], "ES Developer Productivity - Platform Reviewers");
+  assert.ok(groups[2].props.title.includes(groupName));
+  groups[1].props.onclick();
+  assert.deepEqual(view.rows(), ["direct", "shared", "core"]);
+  view.groups()[2].props.onclick();
+  assert.deepEqual(view.rows(), ["direct", "shared", "core", "shared"]);
+  view.groups()[1].props.onclick();
+  assert.deepEqual(view.rows(), ["direct", "shared"]);
+});
+
+test("review dropdowns distinguish accounts and providers and preserve state across filters", () => {
+  const view = groupingView();
+  const items = [
+    renderedPr({ key: "one", role: "reviewer", reviewAssignment: "group", requestedGroups: ["Core"], account: "one" }),
+    renderedPr({ key: "two", role: "reviewer", reviewAssignment: "group", requestedGroups: ["Core"], account: "two" }),
+    renderedPr({ key: "ado", role: "reviewer", reviewAssignment: "group", requestedGroups: ["Core"], account: "one", provider: "ado" }),
+    renderedPr({ key: "unnamed", role: "reviewer", reviewAssignment: "group", requestedGroups: ["", " "] }),
+  ];
+  view.render(items, "review");
+  assert.equal(view.groups().length, 4);
+  const first = view.groups()[0];
+  assert.ok(first.props.title.includes("Azure DevOps"));
+  first.props.onclick();
+  assert.deepEqual(view.rows(), ["ado"]);
+  vm.runInContext("settings.provider = 'github'; state.query = 'core';", view.context);
+  view.render(items, "review");
+  assert.equal(view.groups().length, 2);
+  assert.deepEqual(view.rows(), []);
+  vm.runInContext("settings.provider = 'ado';", view.context);
+  view.render(items, "review");
+  assert.equal(view.groups().length, 1);
+  assert.deepEqual(view.rows(), ["ado"]);
+});
+
+test("review row tags omit the group namespace but preserve the full name on hover", () => {
+  const name = "[TEAM FOUNDATION]\\ES Developer Productivity";
+  const row = renderRow(renderedPr({ role: "reviewer", reviewAssignment: "group", requestedGroups: [name, "Core"] }));
+  const tag = nodes(row).find((node) => node.props.class === "via-tag");
+  assert.equal(tag.children[0], "via ES Developer Productivity +1");
+  assert.ok(tag.props.title.includes(name));
+});
+
+test("group dropdowns omit redundant via pills but keep teammate approval visible", () => {
+  const item = renderedPr({ role: "reviewer", reviewAssignment: "group", requestedGroups: ["Core"] });
+  assert.ok(!nodes(renderRow(item, true)).some((node) => node.props.class?.includes("via-tag")));
+  const approved = renderRow({ ...item, groupApproved: true }, true);
+  assert.ok(nodes(approved).some((node) => node.children.includes("Approved by teammate")));
+  assert.ok(!nodes(approved).some((node) => node.children.includes("via Core")));
+  assert.ok(nodes(renderRow(item)).some((node) => node.children.includes("via Core")));
+  const view = groupingView();
+  const contexts = [];
+  view.context.prRow = (pr, grouped) => { contexts.push(grouped); return pr.key; };
+  view.render([item], "review");
+  view.groups()[0].props.onclick();
+  assert.deepEqual(contexts, [true]);
+  contexts.length = 0;
+  view.openMenu().find((entry) => entry.label === "Repository").run();
+  assert.deepEqual(contexts, [false]);
+});
+
+test("author rules match exact names within a provider and account on both tabs", () => {
+  const item = renderedPr({ author: "Build Bot", account: "account-one", conflicts: true });
+  const rule = screenHelpers.hiddenRuleFor(item, "author");
+  assert.equal(screenHelpers.isPrHidden({ ...item, author: "build bot" }, [rule]), true);
+  assert.equal(screenHelpers.isPrHidden({ ...item, role: "reviewer", repoUrl: "https://github.com/acme/other" }, [rule]), true);
+  for (const other of [
+    { ...item, author: "Build Bot 2" },
+    { ...item, account: "account-two" },
+    { ...item, provider: "ado" },
+  ]) assert.equal(screenHelpers.isPrHidden(other, [rule]), false);
+  const literal = renderedPr({ author: "<img src=x onerror=alert(1)>", account: "account-one" });
+  assert.equal(screenHelpers.isPrHidden(literal, [screenHelpers.hiddenRuleFor(literal, "author")]), true);
+});
+
+test("repository rules use the exact URL across accounts without hiding same-named repositories", () => {
+  const item = renderedPr();
+  const rule = screenHelpers.hiddenRuleFor(item, "repository");
+  assert.equal(screenHelpers.isPrHidden({ ...item, account: "other", role: "reviewer" }, [rule]), true);
+  assert.equal(screenHelpers.isPrHidden({ ...item, repoUrl: item.repoUrl.toUpperCase() }, [rule]), true);
+  for (const repoUrl of ["https://github.com/other/app", "https://enterprise.example/acme/app", `${item.repoUrl}-tools`]) {
+    assert.equal(screenHelpers.isPrHidden({ ...item, repoUrl }, [rule]), false);
+  }
+});
+
+test("hidden rules persist, deduplicate, update badge inputs, and restore PRs when removed", () => {
+  const view = groupingView();
+  const items = [
+    renderedPr({ key: "bot-mine", author: "bot", account: "one", conflicts: true }),
+    renderedPr({ key: "bot-review", author: "bot", account: "one", role: "reviewer" }),
+    renderedPr({ key: "human-review", author: "human", account: "one", role: "reviewer" }),
+  ];
+  view.render(items);
+  vm.runInContext("addHiddenRule(hiddenRuleFor(input[0], 'author')); addHiddenRule(hiddenRuleFor(input[0], 'author'));", view.context);
+  const saved = JSON.parse(view.store.get("prc.settings"));
+  assert.equal(saved.hiddenRules.length, 1);
+  assert.equal(vm.runInContext("badgeCount(availablePrs())", view.context), 1);
+  assert.deepEqual(view.rows(), []);
+  assert.ok(nodes({ children: view.list.children }).some((node) => node.children.includes("No visible pull requests")));
+  const reopened = groupingView(saved);
+  reopened.render(items, "review");
+  assert.deepEqual(reopened.rows(), ["human-review"]);
+  vm.runInContext("removeHiddenRule(settings.hiddenRules[0]);", reopened.context);
+  assert.deepEqual(reopened.rows(), ["bot-review", "human-review"]);
+  assert.equal(vm.runInContext("badgeCount(availablePrs())", reopened.context), 3);
+  assert.equal(JSON.parse(reopened.store.get("prc.settings")).hiddenRules.length, 0);
+});
+
+test("hidden rules combine with search, provider, and repository filters", () => {
+  const hidden = renderedPr({ key: "hidden", author: "bot", account: "one", title: "Fix login" });
+  const view = groupingView({ hiddenRules: [screenHelpers.hiddenRuleFor(hidden, "author")], repo: hidden.repoUrl });
+  const items = [
+    hidden,
+    renderedPr({ key: "visible", author: "human", title: "Fix login" }),
+    renderedPr({ key: "other-repo", author: "human", title: "Fix login", repoUrl: "https://github.com/acme/other" }),
+    renderedPr({ key: "other-title", author: "human", title: "Update docs" }),
+  ];
+  vm.runInContext("state.query = 'login';", view.context);
+  view.render(items);
+  assert.deepEqual(view.rows(), ["visible"]);
+  vm.runInContext("settings.provider = 'ado';", view.context);
+  view.render(items);
+  assert.deepEqual(view.rows(), []);
+});
+
+test("the settings section adds and removes an author rule", () => {
+  const view = groupingView();
+  view.render([renderedPr({ author: "bot", account: "one" })]);
+  vm.runInContext(source.slice(source.indexOf("function hiddenRulesSection("), source.indexOf("function renderAccounts(")), view.context);
+  const section = () => vm.runInContext("hiddenRulesSection()", view.context);
+  let elements = nodes({ props: {}, children: section() });
+  const form = elements.find((node) => node.tag === "form");
+  const select = elements.find((node) => node.props["aria-label"] === "Choose an author to hide");
+  select.value = "0";
+  select.props.onchange({ target: select });
+  assert.equal(elements.find((node) => node.props.type === "submit").disabled, false);
+  form.props.onsubmit({ preventDefault() {} });
+  assert.equal(JSON.parse(view.store.get("prc.settings")).hiddenRules[0].value, "bot");
+  elements = nodes({ props: {}, children: section() });
+  elements.find((node) => node.props["aria-label"] === "Show pull requests from bot").props.onclick();
+  assert.deepEqual(view.rows(), ["github/acme/app/42"]);
+});
+
+test("refreshes every copy of a PR shared by multiple review groups", () => {
+  const item = renderedPr({ role: "reviewer", reviewAssignment: "group", requestedGroups: ["Core", "Platform"] });
+  let statusUpdates = 0, detailUpdates = 0;
+  const row = () => ({
+    querySelector: (selector) => selector.includes("status-icon")
+      ? { setAttribute() {}, replaceChildren() { statusUpdates++; } }
+      : { replaceWith() { detailUpdates++; } },
+  });
+  const context = vm.createContext({
+    state: { data: { prs: [item] }, expanded: item.key },
+    document: { querySelectorAll: () => [row(), row()] },
+    CSS: { escape: (key) => key },
+    status: getStatus,
+    icon: renderContext.icon,
+    detail: renderDetail,
+    $: () => ({ hidden: true }),
+  });
+  vm.runInContext(
+    source.slice(source.indexOf("function refreshPrDetailSurface("), source.indexOf("function showStatusTooltip(")),
+    context,
+  );
+  context.key = item.key;
+  vm.runInContext("refreshPrDetailSurface(key)", context);
+  assert.equal(statusUpdates, 2);
+  assert.equal(detailUpdates, 2);
 });
 
 test("toggles details on row click and opens the PR from the open button", () => {
@@ -379,11 +569,13 @@ test("renders all-passing and missing status results without hiding unknown stat
 });
 
 test("exposes browser and copy actions in the row menu", () => {
-  const opened = [], copied = [];
+  const opened = [], copied = [], hidden = [];
   const menuContext = vm.createContext({
     openUrl: (url) => opened.push(url),
     copyText: (text, what) => copied.push([text, what]),
     numberOf: (item) => `${item.provider === "github" ? "#" : "!"}${item.number}`,
+    hiddenRuleFor: screenHelpers.hiddenRuleFor,
+    addHiddenRule: (rule) => hidden.push(rule.type),
   });
   vm.runInContext(
     source.slice(source.indexOf("function prMenuItems("), source.indexOf('$("more").addEventListener')),
@@ -394,11 +586,12 @@ test("exposes browser and copy actions in the row menu", () => {
     checksUrl: "https://github.com/acme/app/pull/42/checks",
     head: "feature/pr-42",
     title: "Fix bug",
+    author: "bot",
   });
   const items = vm.runInContext("prMenuItems", menuContext)(item).filter((entry) => entry !== "-");
   assert.deepEqual(
     Array.from(items, (entry) => entry.label),
-    ["Open in browser", "Open checks", "Open repository", "Copy link", "Copy branch name", "Copy as Markdown"],
+    ["Open in browser", "Open checks", "Open repository", "Copy link", "Copy branch name", "Copy as Markdown", "Hide this author", "Hide this repository"],
   );
   for (const entry of items) entry.run();
   assert.deepEqual(opened, [item.url, item.checksUrl, item.repoUrl]);
@@ -407,6 +600,7 @@ test("exposes browser and copy actions in the row menu", () => {
     [item.head, "branch name"],
     [`[acme/app#42: Fix bug](${item.url})`, "Markdown link"],
   ]);
+  assert.deepEqual(hidden, ["author", "repository"]);
 });
 
 test("routes zero-account states to setup and suppresses unconnected provider banners", () => {

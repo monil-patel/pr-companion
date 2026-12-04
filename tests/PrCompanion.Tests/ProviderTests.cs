@@ -232,18 +232,30 @@ public sealed class ProviderTests
         var hiDpiBounds = new Rectangle(-2496, 0, 2496, 1664);
         var hiDpiWork = new Rectangle(-2496, 0, 2496, 1592);
         var onHiDpi = PopupForm.CalculatePopupBounds(hiDpiBounds, hiDpiWork, 144, new Point(-1200, 1620));
-        Assert.Equal(570, onHiDpi.Width);
-        Assert.Equal(960, onHiDpi.Height);
-        Assert.Equal(-1200 - 285, onHiDpi.X);
-        Assert.Equal(1592 - 960 - 12, onHiDpi.Y);
+        Assert.Equal(672, onHiDpi.Width);
+        Assert.Equal(1092, onHiDpi.Height);
+        Assert.Equal(-1200 - 336, onHiDpi.X);
+        Assert.Equal(1592 - 1092 - 12, onHiDpi.Y);
 
         var stdBounds = new Rectangle(0, 0, 3440, 1440);
         var stdWork = new Rectangle(0, 0, 3440, 1392);
         var onStd = PopupForm.CalculatePopupBounds(stdBounds, stdWork, 96, new Point(3420, 1410));
-        Assert.Equal(380, onStd.Width);
-        Assert.Equal(640, onStd.Height);
-        Assert.Equal(3440 - 380 - 8, onStd.X);
-        Assert.Equal(1392 - 640 - 8, onStd.Y);
+        Assert.Equal(448, onStd.Width);
+        Assert.Equal(728, onStd.Height);
+        Assert.Equal(3440 - 448 - 8, onStd.X);
+        Assert.Equal(1392 - 728 - 8, onStd.Y);
+    }
+
+    [Theory]
+    [InlineData(96)]
+    [InlineData(144)]
+    public void PopupBoundsFitSmallScreens(int dpi)
+    {
+        var screen = new Rectangle(0, 0, 400, 640);
+        var work = new Rectangle(0, 0, 400, 600);
+        var margin = (int)Math.Round(8 * dpi / 96.0);
+        var bounds = PopupForm.CalculatePopupBounds(screen, work, dpi, new Point(200, 620));
+        Assert.Equal(new Rectangle(margin, margin, work.Width - margin * 2, work.Height - margin * 2), bounds);
     }
 
     [Fact]
@@ -255,7 +267,7 @@ public sealed class ProviderTests
 
         Assert.False(PopupForm.IsTaskbarPoint(stdBounds, stdWork, otherMonitorTaskbarPoint));
         var bounds = PopupForm.CalculatePopupBounds(stdBounds, stdWork, 96, otherMonitorTaskbarPoint);
-        Assert.Equal(new Rectangle(3440 - 380 - 8, 1392 - 640 - 8, 380, 640), bounds);
+        Assert.Equal(new Rectangle(3440 - 448 - 8, 1392 - 728 - 8, 448, 728), bounds);
     }
 
     [Fact]
