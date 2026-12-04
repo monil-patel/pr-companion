@@ -52,6 +52,8 @@ The popup opens above the taskbar button and matches the Windows light or dark t
 
 Settings live in `%LOCALAPPDATA%\PrCompanion\settings.json`. Diagnostic logs live in `%LOCALAPPDATA%\PrCompanion\logs\app.log` (one rotated `app.log.1`, 1 MiB max each). Credentials stay in the CLI and native process.
 
+Azure DevOps and GitHub failures appear in the log as `ado.load.error`, `ado.policy.error`, or `github.load.error`. PR Companion caches the Azure CLI access token in memory until five minutes before expiry and clears it on manual refresh or HTTP 401. Transient timeouts or network errors keep cached results and show a subtle retry notice in the footer until three consecutive failures occur. The banner suggests `az login` or `gh auth login` only for authentication failures.
+
 ## Browser preview
 
 Open `src/PrCompanion/wwwroot/index.html?demo` in Edge to preview the UI with sample data. Add `&state=welcome`, `&state=ok`, `&state=signedout`, `&state=nocli`, `&state=noorg`, `&state=adoerror`, or `&state=empty` to switch states. Add `&view=help` to open the User guide directly.

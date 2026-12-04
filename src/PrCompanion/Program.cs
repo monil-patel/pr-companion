@@ -42,7 +42,8 @@ internal static class Program
                 switch (type)
                 {
                     case "load":
-                        var results = await Task.WhenAll(github.LoadAsync(settings), ado.LoadAsync(settings));
+                        var force = m.Flag("force");
+                        var results = await Task.WhenAll(github.LoadAsync(settings, force), ado.LoadAsync(settings, force));
                         popup.Post(new
                         {
                             type = "data",

@@ -1,18 +1,29 @@
+using System.Globalization;
+using System.Net;
 using System.Text.Json;
 
 namespace PrCompanion;
 
 internal sealed class AzureDevOpsProvider
 {
-    private readonly Dictionary<string, (List<PullRequest> PullRequests, DateTimeOffset Time)> cache = new(StringComparer.OrdinalIgnoreCase);
+    internal const int TransientBannerThreshold = 3;
+    internal static readonly TimeSpan TokenRefreshBuffer = TimeSpan.FromMinutes(5);
 
-    public async Task<ProviderResult> LoadAsync(AppSettings settings)
+    private readonly Dictionary<string, (List<PullRequest> PullRequests, DateTimeOffset Time)> cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (string Token, DateTimeOffset ExpiresAt)> tokenCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> consecutiveFailures = new(StringComparer.OrdinalIgnoreCase);
+
+    public async Task<ProviderResult> LoadAsync(AppSettings settings, bool force = false)
     {
         var prs = new List<PullRequest>();
         var accounts = new List<Account>();
         var errors = new List<string>();
+        var staleMessages = new List<string>();
+        var fixes = new HashSet<string>(StringComparer.Ordinal);
         var staleTimes = new List<DateTimeOffset>();
         var azAvailable = Cli.IsAvailable("az");
+
+        if (force) tokenCache.Clear();
 
         if (settings.Organizations.Count == 0)
         {
@@ -43,37 +54,163 @@ internal sealed class AzureDevOpsProvider
                 accounts.Add(new Account(id, "ado", org.Name, true, false, scope));
                 continue;
             }
+            var stage = "token";
             try
             {
-                var args = new List<string> { "account", "get-access-token", "--resource", "499b84ac-1321-427f-aa17-267ca6975798", "--query", "accessToken", "--output", "tsv" };
-                if (!string.IsNullOrWhiteSpace(org.Tenant)) { args.Add("--tenant"); args.Add(org.Tenant); }
-                var token = await Cli.RunAsync("az", args.ToArray());
-                if (string.IsNullOrWhiteSpace(token)) throw new InvalidOperationException("Azure CLI returned an empty access token.");
-                var (result, policyErrors) = await FetchAsync(org, token);
-                cache[id] = (result, DateTimeOffset.UtcNow);
+                var (token, fromCache) = await GetTokenAsync(org, force);
+                stage = "pull_requests";
+                List<PullRequest> result;
+                List<(string Message, bool Transient)> policyErrors;
+                try
+                {
+                    (result, policyErrors) = await FetchAsync(org, token);
+                }
+                catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized && fromCache)
+                {
+                    tokenCache.Remove(TokenCacheKey(org));
+                    stage = "token";
+                    (token, _) = await GetTokenAsync(org, force: true);
+                    stage = "pull_requests";
+                    (result, policyErrors) = await FetchAsync(org, token);
+                }
+
+                var now = DateTimeOffset.UtcNow;
+                cache[id] = (result, now);
                 prs.AddRange(result);
-                if (policyErrors.Count > 0) errors.Add($"{org.Name}: Policy data is unavailable for {policyErrors.Count} pull request(s). {policyErrors[0]}");
-                accounts.Add(new Account(id, "ado", org.Name, policyErrors.Count == 0, true,
-                    policyErrors.Count == 0 ? scope : "Some policy data is unavailable.", policyErrors.Count > 0 ? "az login --allow-no-subscriptions" : null));
+
+                if (policyErrors.Count == 0)
+                {
+                    consecutiveFailures[id] = 0;
+                    accounts.Add(new Account(id, "ado", org.Name, true, true, scope));
+                }
+                else
+                {
+                    var allTransient = policyErrors.All(e => e.Transient);
+                    var failures = RecordFailure(consecutiveFailures, id, allTransient);
+                    var message = $"{org.Name}: Policy data is unavailable for {policyErrors.Count} pull request(s). {policyErrors[0].Message}";
+                    if (ShouldSuppressBanner(allTransient, hasCache: true, failures))
+                    {
+                        staleMessages.Add(message);
+                        staleTimes.Add(now);
+                        accounts.Add(new Account(id, "ado", org.Name, true, true, scope));
+                    }
+                    else
+                    {
+                        errors.Add(message);
+                        accounts.Add(new Account(id, "ado", org.Name, false, true, "Some policy data is unavailable."));
+                    }
+                }
             }
             catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception or JsonException or ArgumentException)
             {
-                errors.Add($"{org.Name}: {ex.Message}");
-                accounts.Add(new Account(id, "ado", org.Name, false, true, ex.Message, "az login --allow-no-subscriptions"));
-                if (cache.TryGetValue(id, out var saved))
+                if (ex is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized })
+                    tokenCache.Remove(TokenCacheKey(org));
+
+                var transient = Api.IsTransient(ex);
+                var hasCache = cache.TryGetValue(id, out var saved);
+                var failures = RecordFailure(consecutiveFailures, id, transient);
+                var suppressed = ShouldSuppressBanner(transient, hasCache, failures);
+
+                AppLog.Write("ado.load.error", new
+                {
+                    organization = org.Name,
+                    stage,
+                    errorType = ex.GetType().Name,
+                    error = ex.Message,
+                    transient,
+                    consecutiveFailures = failures,
+                    suppressed
+                });
+
+                if (hasCache)
                 {
                     prs.AddRange(saved.PullRequests);
                     staleTimes.Add(saved.Time);
                 }
+
+                if (suppressed)
+                {
+                    staleMessages.Add($"{org.Name}: {ex.Message}");
+                    accounts.Add(new Account(id, "ado", org.Name, true, true, scope));
+                }
+                else
+                {
+                    errors.Add($"{org.Name}: {ex.Message}");
+                    var fix = SignInFix(ex, org);
+                    if (fix is not null) fixes.Add(fix);
+                    accounts.Add(new Account(id, "ado", org.Name, false, true, ex.Message, fix));
+                }
             }
         }
-        return new ProviderResult(prs, accounts, errors.Count == 0
-            ? new ProviderState(true, Status: "ready")
-            : new ProviderState(false, string.Join(" ", errors), "az login --allow-no-subscriptions",
+
+        if (errors.Count > 0)
+            return new ProviderResult(prs, accounts, new ProviderState(false, string.Join(" ", errors),
+                fixes.Count > 0 ? string.Join(" && ", fixes) : null,
                 staleTimes.Count > 0 ? staleTimes.Min() : null, "error"));
+
+        if (staleMessages.Count > 0)
+            return new ProviderResult(prs, accounts, new ProviderState(true, string.Join(" ", staleMessages), null,
+                staleTimes.Count > 0 ? staleTimes.Min() : null, "stale"));
+
+        return new ProviderResult(prs, accounts, new ProviderState(true, Status: "ready"));
     }
 
-    private static async Task<(List<PullRequest> PullRequests, List<string> Errors)> FetchAsync(AdoOrganization org, string token)
+    private async Task<(string Token, bool FromCache)> GetTokenAsync(AdoOrganization org, bool force)
+    {
+        var key = TokenCacheKey(org);
+        var now = DateTimeOffset.UtcNow;
+        if (!force && tokenCache.TryGetValue(key, out var cached) && cached.ExpiresAt - now > TokenRefreshBuffer)
+            return (cached.Token, true);
+
+        var args = new List<string> { "account", "get-access-token", "--resource", "499b84ac-1321-427f-aa17-267ca6975798", "--output", "json" };
+        if (!string.IsNullOrWhiteSpace(org.Tenant)) { args.Add("--tenant"); args.Add(org.Tenant); }
+        var output = await Cli.RunAsync("az", args.ToArray());
+        var parsed = ParseTokenResponse(output, now);
+        tokenCache[key] = parsed;
+        return (parsed.Token, false);
+    }
+
+    private static string TokenCacheKey(AdoOrganization org) => (org.Tenant ?? "").Trim();
+
+    internal static (string Token, DateTimeOffset ExpiresAt) ParseTokenResponse(string json, DateTimeOffset now)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        var token = root.Text("accessToken");
+        if (string.IsNullOrWhiteSpace(token))
+            throw new InvalidOperationException("Azure CLI returned an empty access token.");
+
+        if (root.TryGetProperty("expires_on", out var epochEl) && epochEl.ValueKind == JsonValueKind.Number && epochEl.TryGetInt64(out var epoch))
+            return (token, DateTimeOffset.FromUnixTimeSeconds(epoch));
+
+        var expiresOn = root.Text("expiresOn");
+        if (DateTimeOffset.TryParse(expiresOn, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var parsed))
+            return (token, parsed.ToUniversalTime());
+
+        return (token, now.AddMinutes(55));
+    }
+
+    internal static int RecordFailure(Dictionary<string, int> counts, string id, bool transient)
+    {
+        var next = transient ? counts.GetValueOrDefault(id) + 1 : TransientBannerThreshold;
+        counts[id] = next;
+        return next;
+    }
+
+    internal static bool ShouldSuppressBanner(bool transient, bool hasCache, int consecutiveFailureCount) =>
+        transient && hasCache && consecutiveFailureCount < TransientBannerThreshold;
+
+    internal static string? SignInFix(Exception error, AdoOrganization org)
+    {
+        var requiresSignIn = error is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized }
+            || error is InvalidOperationException && error.Message.Contains("az login", StringComparison.OrdinalIgnoreCase);
+        if (!requiresSignIn) return null;
+        return string.IsNullOrWhiteSpace(org.Tenant)
+            ? "az login --allow-no-subscriptions"
+            : $"az login --allow-no-subscriptions --tenant {org.Tenant}";
+    }
+
+    private static async Task<(List<PullRequest> PullRequests, List<(string Message, bool Transient)> Errors)> FetchAsync(AdoOrganization org, string token)
     {
         var baseUrl = $"https://dev.azure.com/{Uri.EscapeDataString(org.Name)}";
         using var connection = await Api.GetAsync($"{baseUrl}/_apis/connectionData?connectOptions=none&lastChangeId=-1&lastChangeId64=-1", token);
@@ -109,15 +246,17 @@ internal sealed class AzureDevOpsProvider
             {
                 var artifact = Uri.EscapeDataString($"vstfs:///CodeReview/CodeReviewId/{projectId}/{item.Number("pullRequestId")}");
                 using var evaluations = await Api.GetAsync($"{baseUrl}/{Uri.EscapeDataString(projectId)}/_apis/policy/evaluations?artifactId={artifact}&api-version=7.1-preview.1", token);
-                return (PullRequest: ParsePullRequest(item, evaluations.RootElement, org, projectName), Error: (string?)null);
+                return (PullRequest: ParsePullRequest(item, evaluations.RootElement, org, projectName), Error: ((string Message, bool Transient)?)null);
             }
             catch (Exception ex) when (ex is HttpRequestException or TimeoutException or JsonException)
             {
-                return (PullRequest: ParsePullRequest(item, null, org, projectName), Error: ex.Message);
+                AppLog.Write("ado.policy.error", new { organization = org.Name, pullRequest = item.Number("pullRequestId"),
+                    errorType = ex.GetType().Name, error = ex.Message });
+                return (PullRequest: ParsePullRequest(item, null, org, projectName), Error: ((string Message, bool Transient)?)(ex.Message, Api.IsTransient(ex)));
             }
             finally { limit.Release(); }
         }));
-        return (results.Select(r => r.PullRequest).ToList(), results.Where(r => r.Error is not null).Select(r => r.Error!).ToList());
+        return (results.Select(r => r.PullRequest).ToList(), results.Where(r => r.Error is not null).Select(r => r.Error!.Value).ToList());
     }
 
     internal static PullRequest ParsePullRequest(JsonElement pr, JsonElement? evaluations, AdoOrganization org, string projectName)

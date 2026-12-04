@@ -8,6 +8,100 @@ namespace PrCompanion.Tests;
 public sealed class ProviderTests
 {
     [Fact]
+    public void AzureDevOpsTokenResponseParsesEpochAndFallbackExpiry()
+    {
+        var now = new DateTimeOffset(2026, 12, 3, 21, 0, 0, TimeSpan.Zero);
+        var (token, expiresAt) = AzureDevOpsProvider.ParseTokenResponse(
+            """{"accessToken":"tok-1","expires_on":1796366710,"expiresOn":"2026-12-03 22:45:10.000000"}""", now);
+        Assert.Equal("tok-1", token);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1796366710), expiresAt);
+
+        var (fallbackToken, fallbackExpires) = AzureDevOpsProvider.ParseTokenResponse(
+            """{"accessToken":"tok-2","expiresOn":"2026-12-03T23:00:00Z"}""", now);
+        Assert.Equal("tok-2", fallbackToken);
+        Assert.Equal(new DateTimeOffset(2026, 12, 3, 23, 0, 0, TimeSpan.Zero), fallbackExpires);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            AzureDevOpsProvider.ParseTokenResponse("""{"accessToken":""}""", now));
+    }
+
+    [Fact]
+    public async Task TransientHttpErrorsRetryOnceAndNonTransientDoNot()
+    {
+        Assert.True(Api.IsTransient(new TimeoutException("timed out")));
+        Assert.False(Api.IsFastRetryable(new TimeoutException("timed out")));
+        Assert.True(Api.IsFastRetryable(new HttpRequestException("offline")));
+        Assert.True(Api.IsFastRetryable(new HttpRequestException("unavailable", null, System.Net.HttpStatusCode.ServiceUnavailable)));
+        Assert.False(Api.IsTransient(new HttpRequestException("unauthorized", null, System.Net.HttpStatusCode.Unauthorized)));
+        Assert.False(Api.IsTransient(new HttpRequestException("forbidden", null, System.Net.HttpStatusCode.Forbidden)));
+
+        var attempts = 0;
+        var result = await Api.RetryTransientAsync(() =>
+        {
+            attempts++;
+            if (attempts == 1)
+                throw new HttpRequestException("gateway", null, System.Net.HttpStatusCode.BadGateway);
+            return Task.FromResult("ok");
+        }, delayMs: 0);
+        Assert.Equal("ok", result);
+        Assert.Equal(2, attempts);
+
+        var authAttempts = 0;
+        await Assert.ThrowsAsync<HttpRequestException>(() => Api.RetryTransientAsync<string>(() =>
+        {
+            authAttempts++;
+            throw new HttpRequestException("unauthorized", null, System.Net.HttpStatusCode.Unauthorized);
+        }, delayMs: 0));
+        Assert.Equal(1, authAttempts);
+    }
+
+    [Fact]
+    public void TransientFailuresWithCacheSuppressBannerUntilThreshold()
+    {
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        Assert.True(AzureDevOpsProvider.ShouldSuppressBanner(true, hasCache: true, AzureDevOpsProvider.RecordFailure(counts, "ado:contoso", true)));
+        Assert.True(AzureDevOpsProvider.ShouldSuppressBanner(true, hasCache: true, AzureDevOpsProvider.RecordFailure(counts, "ado:contoso", true)));
+        Assert.False(AzureDevOpsProvider.ShouldSuppressBanner(true, hasCache: true, AzureDevOpsProvider.RecordFailure(counts, "ado:contoso", true)));
+        Assert.False(AzureDevOpsProvider.ShouldSuppressBanner(true, hasCache: false, 1));
+        Assert.False(AzureDevOpsProvider.ShouldSuppressBanner(false, hasCache: true, 1));
+    }
+
+    [Fact]
+    public void GitHubRecommendsSignInOnlyForAuthenticationFailures()
+    {
+        Assert.Equal("gh auth login", GitHubProvider.SignInFix(new HttpRequestException("Unauthorized.", null, System.Net.HttpStatusCode.Unauthorized)));
+        Assert.Equal("gh auth login", GitHubProvider.SignInFix(new InvalidOperationException("gh failed: You are not logged into any GitHub hosts.")));
+        Assert.Null(GitHubProvider.SignInFix(new TimeoutException("gh did not respond within 60 seconds.")));
+        Assert.Null(GitHubProvider.SignInFix(new HttpRequestException("Service unavailable.", null, System.Net.HttpStatusCode.ServiceUnavailable)));
+    }
+
+    [Fact]
+    public void AzureDevOpsDoesNotRecommendSignInForUnrelatedFailures()
+    {
+        var org = new AdoOrganization { Name = "contoso" };
+        Assert.Null(AzureDevOpsProvider.SignInFix(new TimeoutException("az did not respond within 60 seconds."), org));
+        Assert.Null(AzureDevOpsProvider.SignInFix(new HttpRequestException("Network unavailable."), org));
+        Assert.Null(AzureDevOpsProvider.SignInFix(
+            new HttpRequestException("Forbidden.", null, System.Net.HttpStatusCode.Forbidden), org));
+        Assert.Null(AzureDevOpsProvider.SignInFix(
+            new HttpRequestException("Service unavailable.", null, System.Net.HttpStatusCode.ServiceUnavailable), org));
+        Assert.Null(AzureDevOpsProvider.SignInFix(new JsonException("Invalid response."), org));
+        Assert.Null(AzureDevOpsProvider.SignInFix(new InvalidOperationException("Azure CLI returned an empty access token."), org));
+    }
+
+    [Theory]
+    [InlineData(null, "az login --allow-no-subscriptions")]
+    [InlineData("contoso.onmicrosoft.com", "az login --allow-no-subscriptions --tenant contoso.onmicrosoft.com")]
+    public void AzureDevOpsRecommendsSignInForAuthenticationFailures(string? tenant, string expected)
+    {
+        var org = new AdoOrganization { Name = "contoso", Tenant = tenant };
+        Assert.Equal(expected, AzureDevOpsProvider.SignInFix(
+            new InvalidOperationException("az failed: Please run 'az login' to setup account."), org));
+        Assert.Equal(expected, AzureDevOpsProvider.SignInFix(
+            new HttpRequestException("Unauthorized.", null, System.Net.HttpStatusCode.Unauthorized), org));
+    }
+
+    [Fact]
     public void ActiveAccountWinsWhenTheCliListsDuplicateLogins()
     {
         using var document = JsonDocument.Parse("""

@@ -12,7 +12,7 @@ const getStatus = vm.runInNewContext(`${source.slice(start, end)}\nstatus;`);
 const getRepositories = vm.runInNewContext(`${source.slice(start, end)}\nrepositoryOptions;`);
 const filterRepositories = vm.runInNewContext(`${source.slice(start, end)}\nfilterRepositoryOptions;`);
 const screenHelpers = vm.runInNewContext(
-  `${source.slice(start, end)}\n({ providerStatus, needsSetup, bannerFailures });`,
+  `${source.slice(start, end)}\n({ providerStatus, needsSetup, bannerFailures, staleProviders });`,
 );
 const renderStart = source.indexOf("// ---------- rendering ----------", end);
 assert.ok(renderStart > end, "Repository filtering must be present");
@@ -336,6 +336,23 @@ test("routes zero-account states to setup and suppresses unconnected provider ba
   };
   assert.deepEqual(
     [...screenHelpers.bannerFailures(expiredAdo)].map(([id]) => id),
+    ["ado"],
+  );
+
+  const staleAdo = {
+    accounts: [
+      { id: "gh1", provider: "github", ok: true, enabled: true },
+      { id: "ado1", provider: "ado", ok: true, enabled: true },
+    ],
+    providers: {
+      github: { ok: true, status: "ready" },
+      ado: { ok: true, status: "stale", message: "Timed out", lastSuccess: "2026-01-02T00:00:00Z" },
+    },
+  };
+  assert.equal(screenHelpers.providerStatus(staleAdo, "ado"), "stale");
+  assert.deepEqual([...screenHelpers.bannerFailures(staleAdo)], []);
+  assert.deepEqual(
+    [...screenHelpers.staleProviders(staleAdo)].map(([id]) => id),
     ["ado"],
   );
 });
