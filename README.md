@@ -34,6 +34,7 @@ The popup opens above the taskbar button and matches the Windows light or dark t
 - Hover over or focus a status icon to see blockers.
 - Right-click a row or press **Shift+F10** to open links or copy the URL, branch name, or Markdown link.
 - Use Search and the repository selector to filter your PRs.
+- In the **More (...)** menu, select **Status** or **Repository** under **Group by**. The saved choice applies to both tabs.
 - Select **?** in the header or press **?** to open the User guide.
 - Use the tray menu to refresh, enable **Start with Windows**, open the log, or exit.
 

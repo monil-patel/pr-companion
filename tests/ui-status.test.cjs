@@ -176,6 +176,7 @@ function renderedPr(overrides = {}) {
     provider: "github",
     key: "github/acme/app/42",
     url: "https://github.com/acme/app/pull/42",
+    repoUrl: "https://github.com/acme/app",
     org: "acme",
     repo: "app",
     number: 42,
@@ -183,6 +184,120 @@ function renderedPr(overrides = {}) {
     ...overrides,
   });
 }
+
+function groupingView(savedSettings = {}) {
+  const store = new Map([["prc.settings", JSON.stringify({ provider: "all", ...savedSettings })]]);
+  const list = { replaceChildren: (...children) => { list.children = children; } };
+  const more = { addEventListener: (_, handler) => { more.click = handler; } };
+  const menu = {};
+  const context = vm.createContext({
+    localStorage: { getItem: (key) => store.get(key) || null, setItem: (key, value) => store.set(key, value) },
+    location: { search: "" },
+    URLSearchParams,
+    h: renderContext.h,
+    icon: renderContext.icon,
+    $: (id) => ({ list, more })[id],
+    demo: false,
+    showMenu: (items) => { menu.items = items; },
+    hideStatusTooltip: () => {},
+    closeSearchPanel: () => {},
+    applyCursor: () => {},
+    prRow: (item) => item.key,
+    adoOrgsWithoutGroups: () => [],
+  });
+  vm.runInContext(source.slice(start, renderStart), context);
+  vm.runInContext(source.slice(source.indexOf("function renderList()"), source.indexOf("const numberOf")), context);
+  vm.runInContext(
+    source.slice(source.indexOf('$("more").addEventListener'), source.indexOf('$("search").addEventListener("focus"')),
+    context,
+  );
+  vm.runInContext("function render() { renderList(); }", context);
+  return {
+    context, store, list,
+    openMenu() { more.click({ currentTarget: { getBoundingClientRect: () => ({ right: 380, bottom: 40 }) } }); return menu.items; },
+    groups: () => list.children.filter((child) => child.props?.class === "group group-toggle"),
+    rows: () => list.children.filter((child) => typeof child === "string"),
+    render(prs, tab = "mine") {
+      context.input = prs;
+      context.tab = tab;
+      vm.runInContext("state.data = { prs: input }; state.tab = tab; renderList();", context);
+    },
+  };
+}
+
+test("keeps status groups and recently updated order by default", () => {
+  const view = groupingView();
+  view.render([
+    renderedPr({ key: "old-alpha", repo: "alpha", updated: "2026-01-01T00:00:00Z" }),
+    renderedPr({ key: "new-zebra", repo: "zebra", updated: "2026-01-03T00:00:00Z" }),
+  ]);
+  assert.deepEqual(view.rows(), ["new-zebra", "old-alpha"]);
+  assert.ok(view.groups()[0].children.includes("Ready to merge"));
+});
+
+test("replaces status groups with repository groups on both tabs", () => {
+  for (const tab of ["mine", "review"]) {
+    const view = groupingView({ groupBy: "repository" });
+    const items = [
+      renderedPr({ key: "zebra", repo: "Zebra", repoUrl: "https://github.com/acme/zebra" }),
+      renderedPr({ key: "alpha-other", repo: "alpha", org: "other", repoUrl: "https://github.com/other/alpha" }),
+      renderedPr({ key: "alpha-old", repo: "Alpha", repoUrl: "https://github.com/acme/alpha", conflicts: true, updated: "2026-01-01T00:00:00Z" }),
+      renderedPr({ key: "alpha-new", repo: "Alpha", repoUrl: "https://github.com/acme/alpha", updated: "2026-01-03T00:00:00Z" }),
+      renderedPr({ key: "alpha-ado", provider: "ado", repo: "alpha", repoUrl: "https://dev.azure.com/team/acme/_git/alpha" }),
+      renderedPr({ key: "alpha-draft", repo: "Alpha", repoUrl: "https://github.com/acme/alpha", draft: true, updated: "2025-12-01T00:00:00Z" }),
+    ].map((item) => ({ ...item, role: tab === "review" ? "reviewer" : "author" }));
+    view.render(items, tab);
+    assert.deepEqual(view.rows(), ["alpha-ado", "alpha-new", "alpha-old", "alpha-draft", "alpha-other", "zebra"]);
+    assert.deepEqual(view.groups().map((group) => group.children[1]), [
+      "alpha · acme (Azure DevOps)", "Alpha · acme (GitHub)", "alpha · other (GitHub)", "Zebra · acme (GitHub)",
+    ]);
+    assert.ok(view.groups()[1].children[2].children.includes("3"));
+  }
+});
+
+test("menu saves grouping, marks the active choice, and restores status groups", () => {
+  const view = groupingView();
+  view.render([
+    renderedPr({ key: "alpha", repo: "alpha", repoUrl: "https://github.com/acme/alpha", updated: "2026-01-01T00:00:00Z" }),
+    renderedPr({ key: "zebra", repo: "zebra", repoUrl: "https://github.com/acme/zebra", updated: "2026-01-03T00:00:00Z" }),
+  ]);
+  vm.runInContext("state.cursor = 1;", view.context);
+  let menu = view.openMenu();
+  assert.ok(menu.some((item) => item.header === "Group by"));
+  assert.equal(menu.find((item) => item.label === "Status").checked, true);
+  menu.find((item) => item.label === "Repository").run();
+  assert.deepEqual(view.rows(), ["alpha", "zebra"]);
+  assert.equal(vm.runInContext("state.cursor", view.context), -1);
+  const saved = JSON.parse(view.store.get("prc.settings"));
+  const reopened = groupingView(saved);
+  reopened.render(view.context.input);
+  assert.deepEqual(reopened.rows(), ["alpha", "zebra"]);
+  menu = view.openMenu();
+  assert.equal(menu.find((item) => item.label === "Repository").checked, true);
+  assert.equal(menu.find((item) => item.label === "Status").checked, false);
+  menu.find((item) => item.label === "Status").run();
+  assert.deepEqual(view.rows(), ["zebra", "alpha"]);
+  assert.ok(view.groups()[0].children.includes("Ready to merge"));
+});
+
+test("repository groups collapse independently and respect search and provider filters", () => {
+  const view = groupingView({ groupBy: "repository" });
+  const items = [
+    renderedPr({ key: "gh", title: "Fix login" }),
+    renderedPr({ key: "ado", title: "Fix build", provider: "ado", repoUrl: "https://dev.azure.com/team/acme/_git/app" }),
+  ];
+  view.render(items);
+  view.groups()[0].props.onclick();
+  assert.deepEqual(view.rows(), ["gh"]);
+  view.openMenu().find((item) => item.label === "Status").run();
+  assert.deepEqual(view.rows(), ["gh", "ado"]);
+  view.openMenu().find((item) => item.label === "Repository").run();
+  assert.deepEqual(view.rows(), ["gh"]);
+  vm.runInContext("settings.provider = 'github'; state.query = 'login';", view.context);
+  view.render(items);
+  assert.deepEqual(view.rows(), ["gh"]);
+  assert.equal(view.groups().length, 1);
+});
 
 test("toggles details on row click and opens the PR from the open button", () => {
   const item = renderedPr();
