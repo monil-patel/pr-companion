@@ -656,7 +656,13 @@ function renderList() {
   const prs = visiblePrs().sort((a, b) => new Date(b.updated) - new Date(a.updated));
   const buckets = isReview ? REVIEW_BUCKETS : MINE_BUCKETS;
   const classifier = isReview ? reviewBucketOf : bucketOf;
-  const groups = buckets.map((b) => ({ ...b, items: prs.filter((p) => classifier(p) === b.id) })).filter((g) => g.items.length);
+  const groups = settings.groupBy === "repository"
+    ? repositoryOptions(prs, activeRole()).map((repo) => ({
+        id: `repo:${repo.value}`,
+        title: repo.label,
+        items: prs.filter((pr) => pr.repoUrl === repo.value),
+      }))
+    : buckets.map((b) => ({ ...b, items: prs.filter((p) => classifier(p) === b.id) })).filter((g) => g.items.length);
   const unconfiguredAdoOrgs = isReview && settings.provider !== "github" ? adoOrgsWithoutGroups() : [];
   const reviewNudge = !state.nudgeDismissed && unconfiguredAdoOrgs.length > 0
     ? h("div", { class: "review-nudge" },
@@ -1836,11 +1842,22 @@ function prMenuItems(pr) {
 $("more").addEventListener("click", (e) => {
   const r = e.currentTarget.getBoundingClientRect();
   const pick = (p) => () => selectProviderFilter(p);
+  const groupBy = (value) => () => {
+    settings.groupBy = value;
+    saveSettings();
+    state.cursor = -1;
+    closeSearchPanel();
+    render();
+  };
   const items = [
     { header: "Show" },
     { label: "All", checked: settings.provider === "all", run: pick("all") },
     { label: "GitHub", checked: settings.provider === "github", run: pick("github") },
     { label: "Azure DevOps", checked: settings.provider === "ado", run: pick("ado") },
+    "-",
+    { header: "Group by" },
+    { label: "Status", checked: settings.groupBy !== "repository", run: groupBy("status") },
+    { label: "Repository", checked: settings.groupBy === "repository", run: groupBy("repository") },
     "-",
     { label: "Refresh", kbd: "R", run: () => refresh(true) },
     { label: "Settings", run: () => openView("accounts") },
