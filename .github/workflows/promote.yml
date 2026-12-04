@@ -10,17 +10,35 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: stable-release
+  cancel-in-progress: false
+
 jobs:
   promote:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Promote release to stable
+        shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag }}
         run: |
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Tag must look like v1.2.3" >&2
-            exit 1
-          fi
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest
+          $ErrorActionPreference = 'Stop'
+          if ($env:TAG -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+            throw 'Tag must look like v1.2.3.'
+          }
+          $json = gh release view $env:TAG --repo $env:GITHUB_REPOSITORY --json isDraft,isPrerelease,assets
+          if ($LASTEXITCODE) { throw 'Could not read the selected release.' }
+          $release = $json | ConvertFrom-Json
+          if ($release.isDraft -or !$release.isPrerelease) {
+            throw 'Select a published beta release.'
+          }
+          foreach ($rid in 'win-x64', 'win-arm64') {
+            $name = "PrCompanion-$env:TAG-$rid.zip"
+            $asset = $release.assets | Where-Object { $_.name -ceq $name -and $_.state -eq 'uploaded' -and $_.size -gt 0 }
+            if (!$asset) { throw "Missing or incomplete release package: $name" }
+          }
+          gh release edit $env:TAG --repo $env:GITHUB_REPOSITORY --prerelease=false --latest
+          if ($LASTEXITCODE) { throw 'Could not promote the selected release.' }

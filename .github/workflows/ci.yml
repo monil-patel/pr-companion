@@ -42,5 +42,5 @@ jobs:
       - name: Run .NET tests
         run: dotnet test PrCompanion.sln -c Release --nologo
 
-      - name: Run UI tests
-        run: node --test tests/ui-status.test.cjs
+      - name: Run UI and release workflow tests
+        run: node --test tests

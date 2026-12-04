@@ -51,7 +51,16 @@ PR Companion checks GitHub Releases for updates when it starts. To check at any 
 
 ## Release rings
 
-Every `v*` tag publishes a GitHub prerelease. Only users with **Get beta updates** turned on receive it. To ship a release to all users, run the **Promote Release** workflow with the tag. The workflow marks the release as stable and latest. Stable users only receive the GitHub "latest" release.
+The **Build Release** workflow tests and packages `main` automatically after each push. Successful builds publish a GitHub prerelease for users with **Get beta updates** turned on. Each release increments the patch number above the highest existing version tag. Beta builds run serially. GitHub keeps only one pending release run, so rapid pushes can skip intermediate revisions. A manual run on `main` also publishes a beta release.
+
+To ship a tested beta release to all users:
+
+1. Open **Actions** → **Promote Release**.
+2. Select **Run workflow** on `main`.
+3. Enter the beta tag, for example `v0.1.3`.
+4. Run the workflow.
+
+Promotion requires complete x64 and ARM64 packages. It marks the selected release as stable and latest without a rebuild. Stable users only receive the GitHub "latest" release. Automatic beta releases do not change that selection.
 
 ## Build from source
 
@@ -104,7 +113,7 @@ Open `src/PrCompanion/wwwroot/index.html?demo` in Edge to preview the UI with sa
 
 ```powershell
 dotnet test PrCompanion.sln
-node --test tests\ui-status.test.cjs
+node --test tests
 ```
 
 ## Attribution

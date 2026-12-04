@@ -20,7 +20,7 @@ try {
         dotnet test PrCompanion.sln -c $Configuration --nologo
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-        node --test tests\ui-status.test.cjs
+        node --test tests
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 

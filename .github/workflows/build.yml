@@ -2,15 +2,19 @@ name: Build Release
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: beta-release
+  cancel-in-progress: false
+
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
 
     steps:
@@ -45,31 +49,31 @@ jobs:
         run: |
           dotnet test PrCompanion.sln -c Release --no-restore --nologo
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node --test tests/ui-status.test.cjs
+          node --test tests
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-      - name: Install GitVersion
-        uses: gittools/actions/gitversion/setup@v4
-        with:
-          versionSpec: '6.4.x'
-
-      - name: GitVersion
-        uses: gittools/actions/gitversion/execute@v4
-        id: gitversion
-
-      - name: Set version environment variables
+      - name: Select release version
         shell: pwsh
-        env:
-          GV_SEMVER: ${{ steps.gitversion.outputs.semVer }}
-          GV_FULLSEMVER: ${{ steps.gitversion.outputs.fullSemVer }}
-          GV_MAJOR: ${{ steps.gitversion.outputs.major }}
-          GV_MINOR: ${{ steps.gitversion.outputs.minor }}
-          GV_PATCH: ${{ steps.gitversion.outputs.patch }}
         run: |
-          $assemblyVersion = "$env:GV_MAJOR.$env:GV_MINOR.$env:GV_PATCH.0"
-          Write-Host "Version $env:GV_SEMVER ($env:GV_FULLSEMVER), assembly $assemblyVersion"
-          Add-Content $env:GITHUB_ENV "VERSION=$env:GV_SEMVER"
-          Add-Content $env:GITHUB_ENV "FULLVERSION=$env:GV_FULLSEMVER"
+          $ErrorActionPreference = 'Stop'
+          $tags = @(git tag --list 'v*')
+          if ($LASTEXITCODE) { throw 'Could not list release tags.' }
+          $latest = $tags |
+            Where-Object { $_ -cmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' } |
+            ForEach-Object { [version]$_.Substring(1) } |
+            Sort-Object -Descending |
+            Select-Object -First 1
+          $version = '0.1.0'
+          if ($latest) {
+            $tag = "v$latest"
+            git merge-base --is-ancestor $tag HEAD
+            if ($LASTEXITCODE) { throw "This commit predates $tag. Release the latest main revision instead." }
+            $version = "$($latest.Major).$($latest.Minor).$($latest.Build + 1)"
+          }
+          $assemblyVersion = "$version.0"
+          Write-Host "Version $version, assembly $assemblyVersion"
+          Add-Content $env:GITHUB_ENV "VERSION=$version"
+          Add-Content $env:GITHUB_ENV "FULLVERSION=$version+$env:GITHUB_SHA"
           Add-Content $env:GITHUB_ENV "ASSEMBLY_VERSION=$assemblyVersion"
 
       - name: Publish x64 and ARM64
@@ -147,22 +151,24 @@ jobs:
           path: artifacts/*.zip
 
       - name: Create Release
-        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
           files: artifacts/*.zip
-          # Every tag ships to the beta ring first. Run the "Promote Release" workflow to ship it to stable.
+          fail_on_unmatched_files: true
           prerelease: true
+          make_latest: false
           generate_release_notes: true
           body: |
-            ## PR Companion ${{ github.ref_name }}
+            ## PR Companion v${{ env.VERSION }}
 
             ### Downloads
 
             | File | Platform |
             |------|----------|
-            | `PrCompanion-${{ github.ref_name }}-win-x64.zip` | Intel/AMD 64-bit Windows |
-            | `PrCompanion-${{ github.ref_name }}-win-arm64.zip` | ARM64 Windows (Surface, Snapdragon) |
+            | `PrCompanion-v${{ env.VERSION }}-win-x64.zip` | Intel/AMD 64-bit Windows |
+            | `PrCompanion-v${{ env.VERSION }}-win-arm64.zip` | ARM64 Windows (Surface, Snapdragon) |
 
             **Portable and self-contained**: unzip to a permanent folder (for example `%LOCALAPPDATA%\Programs\PrCompanion`), run `PrCompanion.exe`, and pin it to your taskbar. No .NET install is required. PR Companion checks for updates automatically on startup.
 
