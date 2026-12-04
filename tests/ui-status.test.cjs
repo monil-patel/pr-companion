@@ -12,7 +12,7 @@ const getStatus = vm.runInNewContext(`${source.slice(start, end)}\nstatus;`);
 const getRepositories = vm.runInNewContext(`${source.slice(start, end)}\nrepositoryOptions;`);
 const filterRepositories = vm.runInNewContext(`${source.slice(start, end)}\nfilterRepositoryOptions;`);
 const screenHelpers = vm.runInNewContext(
-  `${source.slice(start, end)}\n({ providerStatus, needsSetup, bannerFailures, staleProviders });`,
+  `${source.slice(start, end)}\n({ providerStatus, needsSetup, bannerFailures, staleProviders, reviewBucketOf, unreviewedCount });`,
 );
 const renderStart = source.indexOf("// ---------- rendering ----------", end);
 assert.ok(renderStart > end, "Repository filtering must be present");
@@ -148,6 +148,8 @@ const renderContext = vm.createContext({
   icon: (name, cls) => ({ tag: "svg", props: { name, class: cls }, children: [] }),
   status: getStatus,
   state: { expanded: null },
+  prDetailsErrors: new Map(),
+  prDetailKey: (item) => `${item.key}@${item.updated}`,
   PROVIDER: { github: "GitHub", ado: "Azure DevOps" },
   PROVIDER_ICON: {},
   numberOf: (item) => `#${item.number}`,
@@ -380,4 +382,167 @@ test("shows welcome only when setup is needed and skips it for signed-in users",
 
   store.set("prc.welcomed", "1");
   assert.equal(viewCtx.activeView(), "setup");
+});
+
+test("buckets, counts, and summarizes reviewer pull requests accurately", () => {
+  const direct = pr({
+    role: "reviewer",
+    reviewAssignment: "direct",
+    myVote: null,
+    mergeReady: false,
+    review: "pending",
+  });
+  const viaGroup = pr({
+    role: "reviewer",
+    reviewAssignment: "group",
+    requestedGroups: ["[OS]\\DevProd"],
+    myVote: null,
+    groupApproved: false,
+    mergeReady: false,
+    review: "pending",
+  });
+  const viaGroupCovered = pr({
+    role: "reviewer",
+    reviewAssignment: "group",
+    requestedGroups: ["[OS]\\DevProd"],
+    myVote: null,
+    groupApproved: true,
+    mergeReady: true,
+    review: "approved",
+  });
+  const voted = pr({
+    role: "reviewer",
+    reviewAssignment: "direct",
+    myVote: "approved",
+    review: "approved",
+  });
+  const draft = pr({
+    role: "reviewer",
+    draft: true,
+    reviewAssignment: "direct",
+    myVote: null,
+  });
+
+  assert.equal(screenHelpers.reviewBucketOf(direct), "direct");
+  assert.equal(screenHelpers.reviewBucketOf(viaGroup), "group");
+  assert.equal(screenHelpers.reviewBucketOf(viaGroupCovered), "group");
+  assert.equal(screenHelpers.reviewBucketOf(voted), "reviewed");
+  assert.equal(screenHelpers.reviewBucketOf(draft), "draft");
+  assert.equal(screenHelpers.unreviewedCount([direct, viaGroup, viaGroupCovered, voted, draft]), 2);
+
+  assert.equal(getStatus(direct).sev, "warn");
+  assert.deepEqual(Array.from(getStatus(direct).parts), ["Waiting on your review"]);
+
+  assert.equal(getStatus(viaGroup).sev, "warn");
+  assert.deepEqual(Array.from(getStatus(viaGroup).parts), ["Requested via group: [OS]\\DevProd"]);
+
+  assert.equal(getStatus(viaGroupCovered).sev, "good");
+  assert.deepEqual(Array.from(getStatus(viaGroupCovered).parts), [
+    "Requested via group: [OS]\\DevProd",
+    "Already approved by a teammate",
+  ]);
+
+  assert.equal(getStatus(voted).sev, "good");
+  assert.deepEqual(Array.from(getStatus(voted).parts), ["You approved"]);
+
+  const conflictReview = pr({
+    role: "reviewer",
+    reviewAssignment: "direct",
+    conflicts: true,
+    myVote: "changes",
+  });
+  assert.equal(getStatus(conflictReview).sev, "bad");
+  assert.deepEqual(Array.from(getStatus(conflictReview).parts), ["You requested changes", "Merge conflicts"]);
+});
+
+test("filters reviewer tab pull requests and searches by requested group name", () => {
+  filterContext.input = {
+    prs: [
+      { role: "author", provider: "github", repoUrl: "https://github.com/acme/app", title: "My PR" },
+      {
+        role: "reviewer",
+        provider: "ado",
+        repoUrl: "https://dev.azure.com/team/project/_git/service",
+        org: "project",
+        repo: "service",
+        author: "Priya",
+        title: "Update retry policy",
+        requestedGroups: ["[OS]\\DevProd"],
+      },
+      {
+        role: "reviewer",
+        provider: "github",
+        repoUrl: "https://github.com/acme/app",
+        org: "acme",
+        repo: "app",
+        author: "Alex",
+        title: "Add metrics",
+        requestedGroups: ["acme/platform"],
+      },
+    ],
+  };
+  const reviewerRepos = getRepositories(filterContext.input.prs, "reviewer");
+  assert.equal(reviewerRepos.length, 2);
+
+  vm.runInContext(
+    "state.data = input; state.tab = 'review'; settings.provider = 'all'; settings.repo = ''; state.query = 'devprod';",
+    filterContext,
+  );
+  assert.deepEqual(
+    Array.from(vm.runInContext("visiblePrs().map((p) => p.title)", filterContext)),
+    ["Update retry policy"],
+  );
+
+  vm.runInContext("state.tab = 'mine'; state.query = '';", filterContext);
+  assert.deepEqual(Array.from(vm.runInContext("visiblePrs().map((p) => p.title)", filterContext)), ["My PR"]);
+});
+
+test("handles rollup-only check status and lazy detail loading placeholders", () => {
+  const failedRollup = getStatus(
+    pr({
+      role: "reviewer",
+      reviewAssignment: "direct",
+      myVote: null,
+      detailsLoaded: false,
+      checks: { state: "failure", total: 0, passed: 0, failed: 0, items: [] },
+    }),
+  );
+  assert.equal(failedRollup.sev, "bad");
+  assert.ok(failedRollup.parts.includes("Checks failed"));
+  assert.ok(!failedRollup.parts.some((p) => p.includes("0 of 0")));
+
+  const pendingRollup = getStatus(
+    pr({
+      role: "reviewer",
+      reviewAssignment: "direct",
+      myVote: null,
+      detailsLoaded: false,
+      checks: { state: "pending", total: 0, passed: 0, failed: 0, items: [] },
+    }),
+  );
+  assert.ok(pendingRollup.parts.includes("Checks running"));
+
+  const ghLoading = renderDetail(renderedPr({ role: "reviewer", detailsLoaded: false }));
+  assert.ok(nodes(ghLoading).some((n) => n.children.includes("Loading checks…")));
+
+  const adoItem = renderedPr({ provider: "ado", role: "reviewer", detailsLoaded: false });
+  const adoLoading = renderDetail(adoItem);
+  assert.ok(nodes(adoLoading).some((n) => n.children.includes("Loading policies & builds…")));
+
+  renderContext.prDetailsErrors.set(renderContext.prDetailKey(adoItem), "Timed out");
+  const adoFailed = renderDetail(adoItem);
+  assert.ok(nodes(adoFailed).some((n) => n.children.includes("Couldn't load details")));
+  assert.ok(nodes(adoFailed).some((n) => n.tag === "button" && n.children.includes("Retry")));
+  renderContext.prDetailsErrors.clear();
+
+  const cachedItem = renderedPr({ role: "reviewer", detailsLoaded: false, checks: { state: "pending", total: 0, passed: 0, failed: 0, items: [] } });
+  const loadedChecks = { state: "success", total: 1, passed: 1, failed: 0, items: [{ name: "CI", state: "success" }] };
+  filterContext.cachedPrs = [cachedItem];
+  filterContext.loadedChecks = loadedChecks;
+  vm.runInContext(
+    "prDetailsCache.set(prDetailKey(cachedPrs[0]), { checks: loadedChecks, policies: null }); applyCachedDetails(cachedPrs);",
+    filterContext,
+  );
+  assert.equal(cachedItem.detailsLoaded, true);
+  assert.equal(cachedItem.checks.total, 1);
 });

@@ -10,7 +10,7 @@
     <div id="app" class="app">
       <header class="top">
         <div class="title-group">
-          <h1 id="page-title" class="title">My pull requests</h1>
+          <h1 id="page-title" class="title">Pull requests</h1>
           <span id="dev-badge" class="dev-badge" hidden><span class="dev-dot" aria-hidden="true"></span>(dev)</span>
         </div>
         <button id="refresh" class="icon-btn" title="Refresh (R)" aria-label="Refresh">
@@ -23,6 +23,17 @@
           <svg viewBox="0 0 20 20"><circle cx="4.5" cy="10" r="1.1" /><circle cx="10" cy="10" r="1.1" /><circle cx="15.5" cy="10" r="1.1" /></svg>
         </button>
       </header>
+
+      <nav id="tabs" class="tabs" role="tablist" aria-label="Pull request views">
+        <button id="tab-mine" class="tab active" type="button" role="tab" aria-selected="true" data-tab="mine">
+          <span>Mine</span>
+          <span id="tab-mine-count" class="tab-count" hidden></span>
+        </button>
+        <button id="tab-review" class="tab" type="button" role="tab" aria-selected="false" data-tab="review">
+          <span>To review</span>
+          <span id="tab-review-count" class="tab-count" hidden></span>
+        </button>
+      </nav>
 
       <div class="filters">
         <div class="search">

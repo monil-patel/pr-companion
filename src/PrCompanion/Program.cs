@@ -32,10 +32,61 @@ internal static class Program
         var github = new GitHubProvider();
         var ado = new AzureDevOpsProvider();
         var opLock = new SemaphoreSlim(1, 1);
+        ProviderResult? lastGithub = null;
+        ProviderResult? lastAdo = null;
 
         CompanionApp.Run(App, popup => popup.AppMessage = async (type, m) =>
         {
             var id = m.TryGetProperty("id", out var idEl) && idEl.TryGetInt32(out var num) ? num : (int?)null;
+            if (type is "suggestReviewerGroups" or "searchReviewerGroups")
+            {
+                AdoOrganization org;
+                await opLock.WaitAsync();
+                try
+                {
+                    var found = FindOrganization(settings, m.Text("organization"));
+                    org = new AdoOrganization { Name = found.Name, Tenant = found.Tenant, Enabled = found.Enabled };
+                }
+                finally { opLock.Release(); }
+
+                var groups = type == "suggestReviewerGroups"
+                    ? await ado.SuggestReviewerGroupsAsync(org)
+                    : await ado.SearchReviewerGroupsAsync(org, m.Text("query"));
+                popup.Post(new { type = "data", id, groups });
+                return;
+            }
+
+            if (type == "loadPrDetails")
+            {
+                var provider = m.Text("provider");
+                PrDetails details;
+                if (provider == "ado")
+                {
+                    AdoOrganization org;
+                    await opLock.WaitAsync();
+                    try
+                    {
+                        var found = FindOrganization(settings, m.Text("account"));
+                        org = new AdoOrganization { Name = found.Name, Tenant = found.Tenant, Enabled = found.Enabled };
+                    }
+                    finally { opLock.Release(); }
+
+                    details = await ado.LoadDetailsAsync(org, m.Text("projectId"), m.Number("number"));
+                }
+                else if (provider == "github")
+                {
+                    details = await github.LoadDetailsAsync(
+                        m.Text("host"), m.Text("account"), m.Text("org"), m.Text("repo"), m.Number("number"));
+                }
+                else
+                {
+                    throw new InvalidOperationException("Unsupported pull request provider.");
+                }
+
+                popup.Post(new { type = "data", id, checks = details.Checks, policies = details.Policies });
+                return;
+            }
+
             await opLock.WaitAsync();
             try
             {
@@ -43,7 +94,15 @@ internal static class Program
                 {
                     case "load":
                         var force = m.Flag("force");
-                        var results = await Task.WhenAll(github.LoadAsync(settings, force), ado.LoadAsync(settings, force));
+                        var refreshAuth = m.Flag("refreshAuth");
+                        var scope = m.Text("provider");
+                        var loadGithub = lastGithub is null || !scope.Equals("ado", StringComparison.OrdinalIgnoreCase);
+                        var loadAdo = lastAdo is null || !scope.Equals("github", StringComparison.OrdinalIgnoreCase);
+                        var ghTask = loadGithub ? github.LoadAsync(settings, force, refreshAuth) : Task.FromResult(lastGithub!);
+                        var adoTask = loadAdo ? ado.LoadAsync(settings, force, refreshAuth) : Task.FromResult(lastAdo!);
+                        var results = await Task.WhenAll(ghTask, adoTask);
+                        lastGithub = results[0];
+                        lastAdo = results[1];
                         popup.Post(new
                         {
                             type = "data",
@@ -63,6 +122,14 @@ internal static class Program
                         break;
                     case "removeOrganization":
                         MutateSettings(store, settings, () => RemoveOrganization(settings, m.Text("name")));
+                        popup.Post(new { type = "data", id });
+                        break;
+                    case "addReviewerGroup":
+                        MutateSettings(store, settings, () => AddReviewerGroup(settings, m.Text("organization"), m.Text("groupId"), m.Text("name"), m.Text("email")));
+                        popup.Post(new { type = "data", id });
+                        break;
+                    case "removeReviewerGroup":
+                        MutateSettings(store, settings, () => RemoveReviewerGroup(settings, m.Text("organization"), m.Text("groupId")));
                         popup.Post(new { type = "data", id });
                         break;
                     default:
@@ -109,6 +176,37 @@ internal static class Program
     {
         if (settings.Organizations.RemoveAll(o => o.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) == 0)
             throw new InvalidOperationException("Azure DevOps organization was not found.");
+    }
+
+    private static AdoOrganization FindOrganization(AppSettings settings, string name) =>
+        settings.Organizations.Find(o => o.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidOperationException("Azure DevOps organization was not found.");
+
+    internal static void AddReviewerGroup(AppSettings settings, string orgName, string groupId, string name, string email)
+    {
+        var org = FindOrganization(settings, orgName);
+        groupId = groupId.Trim();
+        name = name.Trim();
+        email = email.Trim();
+        if (!Guid.TryParse(groupId, out var guid) || guid == Guid.Empty)
+            throw new InvalidOperationException("Reviewer group ID must be a valid GUID.");
+        if (name.Length == 0)
+            throw new InvalidOperationException("Reviewer group name is required.");
+        var existing = org.ReviewerGroups.Find(g => g.Id.Equals(groupId, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null)
+        {
+            existing.Name = name;
+            existing.Email = email.Length > 0 ? email : existing.Email;
+            return;
+        }
+        org.ReviewerGroups.Add(new AdoReviewerGroup { Id = guid.ToString(), Name = name, Email = email.Length > 0 ? email : null });
+    }
+
+    internal static void RemoveReviewerGroup(AppSettings settings, string orgName, string groupId)
+    {
+        var org = FindOrganization(settings, orgName);
+        if (org.ReviewerGroups.RemoveAll(g => g.Id.Equals(groupId.Trim(), StringComparison.OrdinalIgnoreCase)) == 0)
+            throw new InvalidOperationException("Reviewer group was not found.");
     }
 
     private static void MutateSettings(SettingsStore store, AppSettings settings, Action change)

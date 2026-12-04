@@ -42,9 +42,11 @@ internal static class CompanionApp
 internal sealed class TrayContext : ApplicationContext
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const int BackgroundRefreshIntervalMs = 5 * 60 * 1000;
     private readonly AppInfo app;
     private readonly Action<PopupForm> configure;
     private readonly NotifyIcon tray;
+    private readonly System.Windows.Forms.Timer refreshTimer;
     private readonly RegisteredWaitHandle showWait;
     private readonly RegisteredWaitHandle exitWait;
     private PopupForm? popup;
@@ -68,6 +70,11 @@ internal sealed class TrayContext : ApplicationContext
 
         tray = new NotifyIcon { Icon = app.LoadIcon(), Text = app.Name, ContextMenuStrip = menu, Visible = true };
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) popup?.Toggle(); };
+
+        // WinForms timer fires even while the flyout is minimized, avoiding WebView2's occluded JS throttling.
+        refreshTimer = new System.Windows.Forms.Timer { Interval = BackgroundRefreshIntervalMs };
+        refreshTimer.Tick += (_, _) => popup?.RequestBackgroundRefresh();
+        refreshTimer.Start();
 
         var sync = SynchronizationContext.Current!;
         showWait = ThreadPool.RegisterWaitForSingleObject(showSignal, (_, _) => sync.Post(_ => popup?.ShowPopup(Cursor.Position), null), null, -1, false);
@@ -121,6 +128,8 @@ internal sealed class TrayContext : ApplicationContext
 
     protected override void ExitThreadCore()
     {
+        refreshTimer.Stop();
+        refreshTimer.Dispose();
         showWait.Unregister(null);
         exitWait.Unregister(null);
         tray.Visible = false;
