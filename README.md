@@ -2,20 +2,52 @@
 
 A read-only Windows taskbar flyout that shows your GitHub and Azure DevOps pull requests. It uses your existing `gh` and `az` CLI sign-ins. The shell adapts [shanselman/opencalendarcompanion](https://github.com/shanselman/opencalendarcompanion).
 
-![PR Companion](docs/screenshot.png)
+<img src="docs/screenshots/mine.png" alt="PR Companion showing your pull requests grouped by status" width="428">
 
 ## Install
 
-Download the ZIP for your Windows architecture (`win-x64` or `win-arm64`) from [Releases](https://github.com/monil-patel/pr-companion/releases/latest).
+### Prerequisites
 
-1. Unzip to a permanent folder (for example `%LOCALAPPDATA%\Programs\PrCompanion`).
-2. Run `PrCompanion.exe`.
-3. Right-click the taskbar button and select **Pin to taskbar**.
-4. Right-click the tray icon to enable **Start with Windows** or **Check for updates...**.
+- Windows 10 or Windows 11.
+- The [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Most Windows 11 PCs already have it.
+- [GitHub CLI](https://cli.github.com/) to show GitHub pull requests, [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli-windows) to show Azure DevOps pull requests, or both.
 
-PR Companion is self-contained and checks GitHub Releases for updates automatically after startup. No .NET install is required. Install the WebView2 Runtime if it is not already on your PC, plus `gh` and/or `az` CLI.
+PR Companion is self-contained. You do not need to install .NET.
 
-Open **More** → **Settings** → **About** to see the installed version, check for updates, or turn on **Get beta updates**.
+### Steps
+
+1. Download the ZIP from the [latest release](https://github.com/monil-patel/pr-companion/releases/latest):
+   - `PrCompanion-<version>-win-x64.zip` for most PCs.
+   - `PrCompanion-<version>-win-arm64.zip` for ARM PCs, for example Surface Pro with Snapdragon. To check, open **Settings** → **System** → **About** and read **System type**.
+2. Unzip it to a permanent folder, for example `%LOCALAPPDATA%\Programs\PrCompanion`. The app updates itself in this folder.
+3. Sign in to the CLIs that you use:
+
+   ```powershell
+   gh auth login
+   az login --allow-no-subscriptions
+   ```
+
+4. Run `PrCompanion.exe`. Releases are not code-signed yet. If Windows SmartScreen blocks the app, select **More info**, then **Run anyway**.
+5. Follow the welcome steps. For Azure DevOps, add each organization, for example `contoso` for `dev.azure.com/contoso`.
+6. Right-click the taskbar button and select **Pin to taskbar**.
+7. Right-click the tray icon and select **Start with Windows**.
+
+Press **Ctrl+Alt+P** or select the taskbar button to open PR Companion.
+
+### Updates
+
+PR Companion checks GitHub Releases for updates when it starts. To check at any time, open **More (...)** → **Settings** → **About** and select **Check for updates**, or right-click the tray icon and select **Check for updates...**. Turn on **Get beta updates** to get new versions before they reach everyone.
+
+## Tour
+
+| | |
+|---|---|
+| <img src="docs/screenshots/welcome.png" alt="Welcome screen" width="320"> | <img src="docs/screenshots/details.png" alt="Expanded pull request with branch, reviewers, and checks" width="320"> |
+| **Welcome.** First run walks you through GitHub and Azure DevOps sign-in. | **Details.** Select a row to see the branch, reviewers, and checks. |
+| <img src="docs/screenshots/review.png" alt="To review tab with direct and group review requests" width="320"> | <img src="docs/screenshots/menu.png" alt="Row menu with open and copy actions" width="320"> |
+| **To review.** Direct requests and team or group requests, with the group that added you. | **Row menu.** Right-click a row to open builds or the repository, or copy the link, branch, or Markdown. |
+| <img src="docs/screenshots/settings.png" alt="Settings with GitHub accounts and Azure DevOps organizations" width="320"> | <img src="docs/screenshots/about.png" alt="About section with version, Check for updates, and beta toggle" width="320"> |
+| **Settings.** Turn accounts on or off, add Azure DevOps organizations, and watch reviewer groups. | **About.** See the installed version, check for updates, and opt in to beta builds. |
 
 ## Release rings
 
