@@ -64,4 +64,19 @@ public sealed class UpdaterTests
         Assert.True(devCorner.R > 200 && devCorner.R > devCorner.B * 2, $"Expected orange dev tile, got {devCorner}");
         Assert.Equal("PrCompanion", Updater.CreateManager(dev, Architecture.Arm64).InstallUpdateSingleFileExecutableName);
     }
+
+    [Theory]
+    [InlineData("stable", true, false)]
+    [InlineData("beta", false, true)]
+    [InlineData("BETA", false, true)]
+    [InlineData("unknown", true, false)]
+    [InlineData(null, true, false)]
+    public void ChannelControlsPrereleaseEligibility(string? channel, bool latestOnly, bool allowPrereleases)
+    {
+        var app = new AppInfo("PR Companion", "PrCompanion", "Open PRs", Keys.P, "app.prcompanion", typeof(Updater).Assembly);
+        var manager = Updater.CreateManager(app, Architecture.X64, Updater.NormalizeChannel(channel));
+
+        Assert.Equal(latestOnly, manager.FetchOnlyLatestRelease);
+        Assert.Equal(allowPrereleases, manager.AllowPreReleases);
+    }
 }

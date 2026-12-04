@@ -1539,6 +1539,93 @@ function buildWatchedGroupChips(account) {
   );
 }
 
+const about = { loaded: false, loading: false, version: "", channel: "stable", isDev: false, status: "idle", update: null, error: "" };
+
+async function loadAbout() {
+  if (about.loaded || about.loading) return;
+  about.loading = true;
+  try {
+    const m = demo ? { version: "0.1.1", channel: "stable", isDev: false } : await request("about");
+    Object.assign(about, { version: m.version, channel: m.channel, isDev: !!m.isDev, loaded: true });
+  } catch (err) {
+    about.error = err.message;
+  } finally {
+    about.loading = false;
+    if (state.view === "accounts") renderAccounts();
+  }
+}
+
+async function checkForUpdates() {
+  Object.assign(about, { status: "checking", update: null, error: "" });
+  renderAccounts();
+  try {
+    const m = demo
+      ? await new Promise((r) => setTimeout(() => r({ update: { available: false } }), 400))
+      : await request("checkForUpdates");
+    about.update = m.update;
+    about.status = m.update?.available ? "available" : "current";
+  } catch (err) {
+    Object.assign(about, { status: "error", error: err.message });
+  }
+  renderAccounts();
+}
+
+async function installUpdate() {
+  about.status = "installing";
+  renderAccounts();
+  try {
+    if (!demo) await request("installUpdate");
+  } catch (err) {
+    Object.assign(about, { status: "error", error: err.message });
+    renderAccounts();
+  }
+}
+
+async function setUpdateChannel(beta) {
+  const channel = beta ? "beta" : "stable";
+  try {
+    if (!demo) await request("setUpdateChannel", { channel });
+    Object.assign(about, { channel, status: "idle", update: null, error: "" });
+  } catch (err) { toast(err.message); }
+  renderAccounts();
+}
+
+function aboutSection() {
+  if (!about.loaded) loadAbout();
+  const versionText = about.loaded ? `Version ${about.version}${about.isDev ? " (dev build)" : ""}` : about.error || "Loading version…";
+  const statusText = {
+    idle: "",
+    checking: "Checking for updates…",
+    current: "You're on the latest version.",
+    available: `Version ${about.update?.latest || ""} is available.`,
+    installing: "Downloading update. PR Companion will restart when it's ready…",
+    error: `Couldn't check for updates: ${about.error}`,
+  }[about.status];
+  const busy = about.status === "checking" || about.status === "installing";
+  return [
+    h("div", { class: "setup-head", style: { "margin-top": "20px" } }, h("h3", {}, "About")),
+    h(
+      "div",
+      { class: "card about-card" },
+      h(
+        "div",
+        { class: "text" },
+        h("div", { class: "about-version" }, versionText),
+        statusText ? h("div", { class: `desc${about.status === "error" ? " bad" : ""}`, role: "status" }, statusText) : null,
+      ),
+      about.status === "available"
+        ? h("button", { class: "btn accent", type: "button", onclick: installUpdate }, "Update and restart")
+        : h("button", { class: "btn", type: "button", disabled: busy || !about.loaded, onclick: checkForUpdates }, "Check for updates"),
+    ),
+    h(
+      "div",
+      { class: "card" },
+      h("div", { class: "text" }, h("div", {}, "Get beta updates"), h("div", { class: "desc" }, "Get new versions early, before everyone else.")),
+      toggleSwitch(about.channel === "beta", "Get beta updates", (e) => setUpdateChannel(e.target.checked)),
+    ),
+  ];
+}
+
 function renderAccounts() {
   const accts = state.data?.accounts || [];
   const ghAccounts = accts.filter((a) => a.provider === "github");
@@ -1685,6 +1772,7 @@ function renderAccounts() {
       ...adoCards,
       adoEmptyHelper,
       state.addingOrganization ? orgForm(() => { state.addingOrganization = false; render(); }) : h("button", { class: "link add", onclick: () => { state.addingOrganization = true; render(); } }, "Add organization"),
+      ...aboutSection(),
     ].filter(Boolean),
   );
 }

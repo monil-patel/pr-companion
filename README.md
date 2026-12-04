@@ -15,6 +15,12 @@ Download the ZIP for your Windows architecture (`win-x64` or `win-arm64`) from [
 
 PR Companion is self-contained and checks GitHub Releases for updates automatically after startup. No .NET install is required. Install the WebView2 Runtime if it is not already on your PC, plus `gh` and/or `az` CLI.
 
+Open **More** → **Settings** → **About** to see the installed version, check for updates, or turn on **Get beta updates**.
+
+## Release rings
+
+Every `v*` tag publishes a GitHub prerelease. Only users with **Get beta updates** turned on receive it. To ship a release to all users, run the **Promote Release** workflow with the tag. The workflow marks the release as stable and latest. Stable users only receive the GitHub "latest" release.
+
 ## Build from source
 
 Install the .NET 8 SDK, the WebView2 Runtime, GitHub CLI, and Azure CLI. The GitHub CLI must support `gh auth status --json hosts`.

@@ -151,6 +151,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: artifacts/*.zip
+          # Every tag ships to the beta ring first. Run the "Promote Release" workflow to ship it to stable.
+          prerelease: true
           generate_release_notes: true
           body: |
             ## PR Companion ${{ github.ref_name }}
