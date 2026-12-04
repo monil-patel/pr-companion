@@ -74,7 +74,7 @@ svg { fill: currentColor; }
 
 /* Browser preview only */
 body.demo-frame { display: grid; place-items: center; background: var(--backdrop); }
-body.demo-frame .app { width: 380px; height: 640px; border-radius: 8px; box-shadow: var(--shadow); overflow: hidden; }
+body.demo-frame .app { width: min(448px, 100vw); height: min(728px, 100dvh); border-radius: 8px; box-shadow: var(--shadow); overflow: hidden; }
 .app { position: relative; display: flex; flex-direction: column; height: 100%; background: var(--surface); }
 
 /* Header */
@@ -195,7 +195,10 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .list:hover { scrollbar-color: var(--text-3) transparent; }
 .group { position: sticky; top: 0; z-index: 1; display: flex; gap: 6px; align-items: center; margin-top: 6px; padding: 6px 8px; background: var(--surface); font-weight: 600; color: var(--text); }
 .group:first-child { margin-top: 2px; }
-.group .gc { font-weight: 400; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.group .gc { flex: none; margin-left: auto; font-weight: 400; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.group-label { flex: 1; min-width: 0; overflow: hidden; }
+.group-name, .group-context { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-context { font-weight: 400; font-size: 11px; line-height: 16px; color: var(--text-3); }
 .group-toggle {
   width: 100%; text-align: left; border-radius: 4px;
   transition: color 0.15s ease, background 0.15s ease;
@@ -399,6 +402,16 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; border-radius: 4
 .organization-form { display: grid; gap: 8px; margin-top: 10px; }
 .organization-form input { padding: 0 11px; }
 .organization-form .actions { margin-top: 0; }
+.hidden-rule-form { display: grid; gap: 8px; margin: 10px 0; }
+.hidden-rule-form label { display: grid; gap: 4px; font-size: 12px; color: var(--text-2); }
+.hidden-rule-form select {
+  width: 100%; min-width: 0; height: 32px; padding: 0 8px; border-radius: 4px; font: inherit; color: var(--text);
+  background: var(--surface); border: 1px solid var(--control-stroke);
+}
+.hidden-rule-form .btn { justify-self: start; }
+.hidden-rule-form .btn:disabled { opacity: 0.5; }
+.hidden-rule-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hidden-rule > .link { flex: none; }
 
 /* Inline ADO reviewer groups shelf */
 .org-groups { border-top: 1px solid var(--divider); padding: 10px 12px 10px 16px; display: flex; flex-direction: column; gap: 8px; }

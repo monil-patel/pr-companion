@@ -65,7 +65,7 @@ Install the .NET 8 SDK, the WebView2 Runtime, GitHub CLI, and Azure CLI. The Git
 
 ## Use
 
-The popup opens above the taskbar button and matches the Windows light or dark theme. Press **Ctrl+Alt+P** or select the taskbar or tray icon to toggle it. Select outside the popup to minimize it.
+The popup opens above the taskbar button and matches the Windows light or dark theme. Its default size is 448 × 728 logical pixels. It scales with display DPI and fits within smaller screens. Press **Ctrl+Alt+P** or select the taskbar or tray icon to toggle it. Select outside the popup to minimize it.
 
 - Select a row or press **Space** to show checks, policies, reviewers, and branches.
 - Hover over a row and select the open button, press **Enter**, or right-click to open the PR in your browser.
@@ -73,6 +73,9 @@ The popup opens above the taskbar button and matches the Windows light or dark t
 - Right-click a row or press **Shift+F10** to open links or copy the URL, branch name, or Markdown link.
 - Use Search and the repository selector to filter your PRs.
 - In the **More (...)** menu, select **Status** or **Repository** under **Group by**. The saved choice applies to both tabs.
+- In **Status** mode, each team or group has a separate dropdown under **To review**. Select its header to show requests. Long names use an ellipsis. Hover over the header for the full name. A request appears under each group that requested it.
+- In **Settings** → **Hidden pull requests**, select an author or repository from the fetched PRs, then select **Hide**. You can also right-click a PR and select **Hide this author** or **Hide this repository**.
+- Hidden rules apply to both tabs and badge counts. Author rules match the displayed name within an account. Repository rules match the exact URL across accounts. Rules stay on this device. Select **Show** beside a rule to remove it.
 - Select **?** in the header or press **?** to open the User guide.
 - Use the tray menu to refresh, enable **Start with Windows**, open the log, or exit.
 
