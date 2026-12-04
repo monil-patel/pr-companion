@@ -188,6 +188,11 @@ internal sealed class PopupForm : Form
         if (ready) Post(new { type = "refresh" });
     }
 
+    public void RequestBackgroundRefresh()
+    {
+        if (ready) Post(new { type = "backgroundRefresh" });
+    }
+
     public void Post(object message)
     {
         if (view.CoreWebView2 is not null)

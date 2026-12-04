@@ -17,6 +17,15 @@ internal static class Api
             return await SendAsync(request);
         });
 
+    public static Task<JsonDocument> PostAsync(string url, string token, object body, string? accept = null, bool github = false) =>
+        RetryTransientAsync(async () =>
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, url);
+            Prepare(request, token, github, accept);
+            request.Content = JsonContent.Create(body);
+            return await SendAsync(request);
+        });
+
     public static Task<(JsonDocument Document, List<string> Warnings)> GraphQlAsync(string url, string token, string query, object variables) =>
         RetryTransientAsync(async () =>
         {
@@ -63,11 +72,11 @@ internal static class Api
         return warnings;
     }
 
-    private static void Prepare(HttpRequestMessage request, string token, bool github)
+    private static void Prepare(HttpRequestMessage request, string token, bool github, string? accept = null)
     {
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         request.Headers.UserAgent.ParseAdd("PrCompanion/1.0");
-        request.Headers.Accept.ParseAdd(github ? "application/vnd.github+json" : "application/json");
+        request.Headers.Accept.ParseAdd(accept ?? (github ? "application/vnd.github+json" : "application/json"));
     }
 
     private static async Task<JsonDocument> SendAsync(HttpRequestMessage request)

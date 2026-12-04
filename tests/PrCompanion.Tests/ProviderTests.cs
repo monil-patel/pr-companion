@@ -278,8 +278,177 @@ public sealed class ProviderTests
             Organizations = [new AdoOrganization { Name = org, Tenant = Environment.GetEnvironmentVariable("PR_COMPANION_TEST_ADO_TENANT") }]
         });
         Assert.True(result.State.Ok, result.State.Message);
-        Assert.All(result.PullRequests, pr => Assert.Equal("author", pr.Role));
+        Assert.All(result.PullRequests, pr => Assert.Contains(pr.Role, new[] { "author", "reviewer" }));
         if (Environment.GetEnvironmentVariable("PR_COMPANION_TEST_ADO_EXPECT_PRS") == "1")
             Assert.NotEmpty(result.PullRequests);
+    }
+
+    [Fact]
+    public void GitHubReviewerParsingClassifiesDirectTeamAndMyVote()
+    {
+        using var teamDoc = JsonDocument.Parse("""
+        {
+          "number": 44, "title": "Rotate signing keys", "url": "https://github.com/acme/repo/pull/44",
+          "updatedAt": "2026-01-02T00:00:00Z", "isDraft": false,
+          "mergeable": "MERGEABLE", "mergeStateStatus": "BLOCKED", "reviewDecision": "REVIEW_REQUIRED",
+          "headRefName": "keys", "baseRefName": "main", "author": {"login":"sam"},
+          "repository": {"name":"repo", "nameWithOwner":"acme/repo", "url":"https://github.com/acme/repo", "owner":{"login":"acme"}},
+          "reviewRequests": {"nodes":[
+            {"requestedReviewer":{"__typename":"Team","name":"Platform Security","slug":"platform-security","combinedSlug":"acme/platform-security"}}
+          ]},
+          "latestReviews": {"nodes":[{"author":{"login":"alex"}, "state":"COMMENTED"}]},
+          "commits": {"nodes":[]}
+        }
+        """);
+        var teamPr = GitHubProvider.ParsePullRequest(teamDoc.RootElement, "github.com", "alex", "reviewer", "alex");
+        Assert.Equal("reviewer", teamPr.Role);
+        Assert.Equal("group", teamPr.ReviewAssignment);
+        Assert.Equal(["Platform Security"], teamPr.RequestedGroups);
+        Assert.Equal("commented", teamPr.MyVote);
+
+        using var directDoc = JsonDocument.Parse("""
+        {
+          "number": 45, "title": "Fix cache", "url": "https://github.com/acme/repo/pull/45",
+          "updatedAt": "2026-01-02T00:00:00Z", "isDraft": false,
+          "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "reviewDecision": "APPROVED",
+          "headRefName": "cache", "baseRefName": "main", "author": {"login":"sam"},
+          "repository": {"name":"repo", "nameWithOwner":"acme/repo", "url":"https://github.com/acme/repo", "owner":{"login":"acme"}},
+          "reviewRequests": {"nodes":[
+            {"requestedReviewer":{"__typename":"User","login":"Alex"}},
+            {"requestedReviewer":{"__typename":"Team","name":"Core","slug":"core","combinedSlug":"acme/core"}}
+          ]},
+          "latestReviews": {"nodes":[{"author":{"login":"alex"}, "state":"APPROVED"}]},
+          "commits": {"nodes":[]}
+        }
+        """);
+        var directPr = GitHubProvider.ParsePullRequest(directDoc.RootElement, "github.com", "alex", "reviewer", "alex");
+        Assert.Equal("direct", directPr.ReviewAssignment);
+        Assert.Equal(["Core"], directPr.RequestedGroups);
+        Assert.Equal("approved", directPr.MyVote);
+    }
+
+    [Fact]
+    public void AzureDevOpsExtractsContainerGroupsAndParsesTeamsAndIdentityPicker()
+    {
+        var g1 = "11111111-1111-1111-1111-111111111111";
+        var g2 = "22222222-2222-2222-2222-222222222222";
+        var u1 = "33333333-3333-3333-3333-333333333333";
+        using var pr1 = JsonDocument.Parse($$"""
+        {
+          "reviewers": [
+            {"id":"{{u1}}","displayName":"Alex","isContainer":false,"votedFor":[{"id":"{{g1}}","displayName":"[Proj]\\DevProd","isContainer":true}]},
+            {"id":"{{g2}}","displayName":"Core Reviewers","isContainer":true}
+          ]
+        }
+        """);
+        using var pr2 = JsonDocument.Parse($$"""
+        {
+          "reviewers": [
+            {"id":"{{g1}}","displayName":"[Proj]\\DevProd","isContainer":true}
+          ]
+        }
+        """);
+        var extracted = AzureDevOpsProvider.ExtractContainerGroups([pr1.RootElement, pr2.RootElement]);
+        Assert.Equal(2, extracted.Count);
+        Assert.Equal(g1, extracted[0].Id);
+        Assert.Equal("pr", extracted[0].Source);
+        Assert.Equal(g2, extracted[1].Id);
+        Assert.Equal("pr", extracted[1].Source);
+
+        using var teamsDoc = JsonDocument.Parse($$"""
+        {"value":[{"id":"{{g1}}","name":"DevProd Team","projectName":"OS"}]}
+        """);
+        var teams = AzureDevOpsProvider.ParseTeams(teamsDoc.RootElement);
+        var team = Assert.Single(teams);
+        Assert.Equal(g1, team.Id);
+        Assert.Equal("DevProd Team", team.Name);
+        Assert.Equal("OS", team.Email);
+        Assert.Equal("team", team.Source);
+
+        using var pickerDoc = JsonDocument.Parse($$"""
+        {
+          "results": [{
+            "identities": [
+              {"localId":"00000000-0000-0000-0000-000000000000","displayName":"Unmaterialized AAD Group","mail":"unmat@contoso.com"},
+              {"localId":"{{g1}}","displayName":"DevProd Security Group","mail":""},
+              {"localId":"{{g2}}","displayName":"[OS]\\Build","signInAddress":"build@contoso.com"}
+            ]
+          }]
+        }
+        """);
+        var searched = AzureDevOpsProvider.ParseIdentityPickerGroups(pickerDoc.RootElement);
+        Assert.Equal(2, searched.Count);
+        Assert.Equal(g1, searched[0].Id);
+        Assert.Null(searched[0].Email);
+        Assert.Equal(g2, searched[1].Id);
+        Assert.Equal("build@contoso.com", searched[1].Email);
+    }
+
+    [Fact]
+    public void ReviewerGroupSettingsAddUpdateAndRemoveByOrg()
+    {
+        var g1 = "11111111-1111-1111-1111-111111111111";
+        var settings = new AppSettings { Organizations = [new AdoOrganization { Name = "contoso" }] };
+        Program.AddReviewerGroup(settings, "CONTOSO", g1, "DevProd", "devprod@contoso.com");
+        Program.AddReviewerGroup(settings, "contoso", g1, "DevProd Updated", "");
+        Assert.Throws<InvalidOperationException>(() =>
+            Program.AddReviewerGroup(settings, "contoso", "not-a-guid", "Invalid", ""));
+        var group = Assert.Single(settings.Organizations[0].ReviewerGroups);
+        Assert.Equal(g1, group.Id);
+        Assert.Equal("DevProd Updated", group.Name);
+
+        Program.RemoveReviewerGroup(settings, "contoso", g1.ToUpperInvariant());
+        Assert.Empty(settings.Organizations[0].ReviewerGroups);
+    }
+
+    [Fact]
+    public void GitHubSlimRollupParsingMarksDetailsUnloaded()
+    {
+        using var failedDoc = JsonDocument.Parse("""
+        {
+          "number": 71, "title": "Slim review PR", "url": "https://github.com/acme/repo/pull/71",
+          "updatedAt": "2026-01-02T00:00:00Z", "isDraft": false,
+          "mergeable": "MERGEABLE", "mergeStateStatus": "UNSTABLE", "reviewDecision": "REVIEW_REQUIRED",
+          "headRefName": "feat", "baseRefName": "main", "author": {"login":"sam"},
+          "repository": {"name":"repo", "nameWithOwner":"acme/repo", "url":"https://github.com/acme/repo", "owner":{"login":"acme"}},
+          "reviewRequests": {"nodes":[{"requestedReviewer":{"__typename":"User","login":"alex"}}]},
+          "latestReviews": {"nodes":[]},
+          "commits": {"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]}
+        }
+        """);
+        var pr = GitHubProvider.ParsePullRequest(failedDoc.RootElement, "github.com", "alex", "reviewer", "alex");
+        Assert.False(pr.DetailsLoaded);
+        Assert.Equal("github.com", pr.Host);
+        Assert.Equal("failure", pr.Checks.State);
+        Assert.Equal(0, pr.Checks.Total);
+        Assert.Empty(pr.Checks.Items);
+
+        using var pendingDoc = JsonDocument.Parse("""
+        {
+          "commits": {"nodes":[{"commit":{"statusCheckRollup":{"state":"PENDING"}}}]}
+        }
+        """);
+        Assert.Equal("pending", GitHubProvider.ParseChecks(pendingDoc.RootElement, detailed: false).State);
+    }
+
+    [Fact]
+    public void AzureDevOpsParsePoliciesAndChecksSeparatesBuildsAndPolicies()
+    {
+        using var policiesDoc = JsonDocument.Parse("""
+        {
+          "value": [
+            {"status":"approved","configuration":{"type":{"displayName":"Minimum number of reviewers"}}},
+            {"status":"rejected","configuration":{"type":{"displayName":"Build"}}},
+            {"status":"running","configuration":{"type":{"displayName":"Build"}}}
+          ]
+        }
+        """);
+        var (policies, checks) = AzureDevOpsProvider.ParsePoliciesAndChecks(policiesDoc.RootElement);
+        Assert.NotNull(policies);
+        Assert.Equal(3, policies.Count);
+        Assert.Equal("failure", checks.State);
+        Assert.Equal(2, checks.Total);
+        Assert.Equal(1, checks.Failed);
+        Assert.Equal(0, checks.Passed);
     }
 }

@@ -18,9 +18,30 @@ function request(type, payload = {}) {
   });
 }
 
-function load(force) {
-  if (!demo) return request("load", { force: !!force });
+function load(force, options = {}) {
+  if (!demo) {
+    return request("load", {
+      force: !!force,
+      refreshAuth: !!options.refreshAuth,
+      provider: options.provider || "all",
+    });
+  }
   return new Promise((resolve) => setTimeout(() => resolve(demoData()), force ? 320 : 120));
+}
+
+function loadPrDetails(pr) {
+  if (!demo) {
+    return request("loadPrDetails", {
+      provider: pr.provider,
+      account: pr.account,
+      host: pr.host || "",
+      org: pr.org,
+      projectId: pr.projectId || "",
+      repo: pr.repo,
+      number: pr.number,
+    });
+  }
+  return new Promise((resolve) => setTimeout(() => resolve(demoPrDetails(pr)), 240));
 }
 
 const openUrl = (url) => (demo ? window.open(url, "_blank", "noopener") : send({ type: "open", url }));
@@ -46,6 +67,7 @@ if (host) {
       pending.delete(m.id);
       m.type === "error" ? p.reject(new Error(m.message)) : p.resolve(m);
     } else if (m.type === "refresh") refresh(true);
+    else if (m.type === "backgroundRefresh") onBackgroundRefresh();
     else if (m.type === "shown") onShown();
   });
 }
@@ -93,6 +115,7 @@ const ICONS = {
   copy: "M8 2a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h6a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8ZM7 4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4ZM4 6a2 2 0 0 1 1-1.73V14.5A2.5 2.5 0 0 0 7.5 17h6.23A2 2 0 0 1 12 18H7.5A3.5 3.5 0 0 1 4 14.5V6Z",
   back: "M9.35 4.15a.5.5 0 0 1 0 .7L4.71 9.5H16.5a.5.5 0 0 1 0 1H4.71l4.64 4.65a.5.5 0 0 1-.7.7l-5.5-5.5a.5.5 0 0 1 0-.7l5.5-5.5a.5.5 0 0 1 .7 0Z",
   close: "M5.28 4.22a.75.75 0 0 0-1.06 1.06L8.94 10l-4.72 4.72a.75.75 0 1 0 1.06 1.06L10 11.06l4.72 4.72a.75.75 0 1 0 1.06-1.06L11.06 10l4.72-4.72a.75.75 0 0 0-1.06-1.06L10 8.94 5.28 4.22Z",
+  chevron: "M5.22 7.22a.75.75 0 0 1 1.06 0L10 10.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 8.28a.75.75 0 0 1 0-1.06Z",
   pr: "M5.5 3a2 2 0 1 0 .5 3.94v6.12a2 2 0 1 0 1 0V6.94A2 2 0 0 0 5.5 3Zm0 1a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm0 10a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm7-9.5H10a.5.5 0 0 0 0 1h2.5A1.5 1.5 0 0 1 14 7v6.06a2 2 0 1 0 1 0V7a2.5 2.5 0 0 0-2.5-2.5ZM14.5 14a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z",
 };
 function icon(name, cls) {
@@ -117,6 +140,12 @@ const MINE_BUCKETS = [
   { id: "waiting", title: "Waiting on others" },
   { id: "draft", title: "Drafts" },
 ];
+const REVIEW_BUCKETS = [
+  { id: "direct", title: "Direct requests" },
+  { id: "group", title: "Team & group requests" },
+  { id: "reviewed", title: "Reviewed by you" },
+  { id: "draft", title: "Drafts" },
+];
 function needsAction(pr) {
   return pr.checks.state === "failure" || pr.review === "changes" || pr.conflicts || pr.unresolved > 0 || pr.policies?.some((p) => p.state === "failure");
 }
@@ -125,6 +154,14 @@ function bucketOf(pr) {
   if (needsAction(pr)) return "action";
   const policiesOk = !pr.policies || pr.policies.every((p) => p.state === "success");
   return pr.mergeReady && pr.review === "approved" && pr.checks.state === "success" && policiesOk ? "ready" : "waiting";
+}
+function reviewBucketOf(pr) {
+  if (pr.draft) return "draft";
+  if (pr.myVote) return "reviewed";
+  return pr.reviewAssignment === "group" ? "group" : "direct";
+}
+function unreviewedCount(prs) {
+  return (prs || []).filter((pr) => pr.role === "reviewer" && !pr.draft && !pr.myVote && !pr.groupApproved).length;
 }
 
 const n = (count, word, plural) => `${count} ${count === 1 ? word : plural || word + "s"}`;
@@ -135,7 +172,35 @@ function status(pr) {
     parts.push(text + (details.length ? `: ${details.join(", ")}` : ""));
     entries.push({ text, details });
   };
-  const c = pr.checks;
+  const c = pr.checks || { state: "unknown", total: 0, failed: 0, passed: 0, items: [] };
+  if (pr.role === "reviewer") {
+    const myVoteLabels = {
+      approved: "You approved",
+      suggestions: "You approved with suggestions",
+      waiting: "Waiting on author",
+      changes: "You requested changes",
+      commented: "You commented",
+    };
+    if (pr.myVote && myVoteLabels[pr.myVote]) add(myVoteLabels[pr.myVote]);
+    if (pr.reviewAssignment === "group") {
+      const groups = (pr.requestedGroups || []).filter(Boolean);
+      add(groups.length ? "Requested via group" : "Requested via team or group", groups.map((name) => ({ name })));
+      if (pr.groupApproved && !pr.myVote) add("Already approved by a teammate");
+    } else if (!pr.myVote) {
+      add(pr.draft ? "Draft — requested directly" : "Waiting on your review");
+    }
+    if (pr.conflicts) add("Merge conflicts");
+    if (c.state === "failure") add(c.total > 0 ? `${c.failed} of ${n(c.total, "check")} failed` : "Checks failed", (c.items || []).filter((i) => i.state === "failure"));
+    if (c.state === "pending") add(c.total > 0 ? `${n(c.total - c.passed, "check")} running` : "Checks running");
+    const failedPolicies = pr.policies?.filter((p) => p.state === "failure") || [];
+    const pendingPolicies = pr.policies?.filter((p) => p.state === "pending") || [];
+    if (failedPolicies.length) add(`${n(failedPolicies.length, "policy", "policies")} failed`, failedPolicies);
+    if (pendingPolicies.length) add(`${n(pendingPolicies.length, "policy", "policies")} pending`, pendingPolicies);
+    if (pr.draft && pr.myVote) add("Draft");
+    const bad = pr.myVote === "changes" || pr.conflicts || c.state === "failure" || failedPolicies.length > 0;
+    const good = !bad && (pr.myVote === "approved" || pr.myVote === "suggestions" || pr.groupApproved);
+    return { sev: bad ? "bad" : good ? "good" : "warn", icon: bad ? "x" : good ? "check" : "pending", parts, entries };
+  }
   const policies = (st) => pr.policies?.filter((p) => p.state === st) || [];
   const failedPolicies = policies("failure"), pendingPolicies = policies("pending"), unknownPolicies = policies("unknown");
   if (pr.conflicts) add("Merge conflicts");
@@ -160,10 +225,10 @@ function status(pr) {
   return { sev: bad ? "bad" : ready ? "good" : "warn", parts, entries };
 }
 
-function repositoryOptions(prs) {
+function repositoryOptions(prs, role = "author") {
   const repos = new Map();
   for (const pr of prs) {
-    if (pr.role !== "author" || !pr.repoUrl) continue;
+    if (pr.role !== role || !pr.repoUrl) continue;
     const existing = repos.get(pr.repoUrl);
     if (existing) { existing.count += 1; continue; }
     repos.set(pr.repoUrl, {
@@ -236,8 +301,47 @@ const initialView = (() => {
   return "list";
 })();
 const initialStep = queryParams.get("step") === "ado" ? "ado" : "github";
-const state = { data: null, loadedAt: 0, loading: false, query: "", expanded: null, cursor: -1, view: initialView, prevView: "list", setupStep: initialStep, searchOpen: false, panelIndex: -1 };
+const initialTab = queryParams.get("tab") === "review" ? "review" : "mine";
+const state = {
+  data: null, loadedAt: 0, loading: false, query: "", expanded: null, cursor: -1,
+  view: initialView, prevView: "list", setupStep: initialStep, searchOpen: false, panelIndex: -1,
+  tab: initialTab,
+  collapsedBuckets: { "review:reviewed": true, "review:draft": true },
+  nudgeDismissed: localStorage.getItem("prc.adoGroupNudgeDismissed") === "1",
+  recheckAuth: false,
+  pendingRefresh: null,
+};
+const prDetailsCache = new Map();
+const prDetailsInFlight = new Map();
+const prDetailsErrors = new Map();
+const prDetailKey = (pr) => `${pr.key}|${pr.updated}`;
+
+function applyCachedDetails(prs) {
+  for (const pr of prs || []) {
+    if (pr.detailsLoaded !== false) continue;
+    const cached = prDetailsCache.get(prDetailKey(pr));
+    if (!cached) continue;
+    pr.checks = cached.checks;
+    pr.policies = cached.policies ?? pr.policies;
+    pr.detailsLoaded = true;
+  }
+}
 const saveSettings = () => localStorage.setItem("prc.settings", JSON.stringify(settings));
+const activeRole = () => (state.tab === "review" ? "reviewer" : "author");
+
+function setTab(tab) {
+  if (state.tab === tab) return;
+  state.tab = tab;
+  state.expanded = null;
+  state.cursor = -1;
+  closeSearchPanel();
+  if (settings.repo) {
+    const role = activeRole();
+    const stillExists = (state.data?.prs || []).some((pr) => pr.role === role && pr.repoUrl === settings.repo);
+    if (!stillExists) { settings.repo = ""; saveSettings(); }
+  }
+  render();
+}
 
 function openView(view, step) {
   if (state.view !== view && (view === "help" || view === "accounts" || view === "setup" || view === "welcome")) state.prevView = state.view;
@@ -261,23 +365,47 @@ function completeWelcome(target) {
 
 function visiblePrs() {
   const q = state.query.trim().toLowerCase();
+  const role = activeRole();
   return (state.data?.prs || []).filter(
     (pr) =>
-      pr.role === "author" &&
+      pr.role === role &&
       (settings.provider === "all" || settings.provider === pr.provider) &&
       (!settings.repo || settings.repo === pr.repoUrl) &&
-      (!q || [pr.title, pr.repo, pr.org, pr.author, pr.head, `#${pr.number}`, `!${pr.number}`].some((f) => f && f.toLowerCase().includes(q))),
+      (!q || [pr.title, pr.repo, pr.org, pr.author, pr.head, `#${pr.number}`, `!${pr.number}`, ...(pr.requestedGroups || [])].some((f) => f && f.toLowerCase().includes(q))),
   );
 }
 
 // ---------- rendering ----------
-const TITLES = { list: "My pull requests", setup: "PR Companion", welcome: "PR Companion", accounts: "PR Companion", help: "PR Companion" };
+const TITLES = { list: "Pull requests", setup: "PR Companion", welcome: "PR Companion", accounts: "PR Companion", help: "PR Companion" };
 
 function activeView() {
   if (state.view === "list" && needsSetup(state.data)) {
     return typeof demo !== "undefined" && !demo && !localStorage.getItem("prc.welcomed") ? "welcome" : "setup";
   }
   return state.view;
+}
+
+function renderTabs(view) {
+  const tabsEl = $("tabs");
+  if (!tabsEl) return;
+  tabsEl.hidden = view !== "list";
+  if (view !== "list") return;
+  const prs = (state.data?.prs || []).filter((pr) => settings.provider === "all" || settings.provider === pr.provider);
+  const mineCount = prs.filter((pr) => pr.role === "author").length;
+  const reviewCount = unreviewedCount(prs);
+  const mineBtn = $("tab-mine");
+  const reviewBtn = $("tab-review");
+  mineBtn.classList.toggle("active", state.tab === "mine");
+  mineBtn.setAttribute("aria-selected", String(state.tab === "mine"));
+  reviewBtn.classList.toggle("active", state.tab === "review");
+  reviewBtn.setAttribute("aria-selected", String(state.tab === "review"));
+  const mineBadge = $("tab-mine-count");
+  mineBadge.textContent = String(mineCount);
+  mineBadge.hidden = mineCount === 0;
+  const reviewBadge = $("tab-review-count");
+  reviewBadge.textContent = String(reviewCount);
+  reviewBadge.hidden = reviewCount === 0;
+  reviewBadge.classList.toggle("accent", reviewCount > 0);
 }
 
 function render() {
@@ -293,6 +421,7 @@ function render() {
   $("help").hidden = view !== "help";
   document.querySelector(".foot").hidden = inWizard;
   for (const el of document.querySelectorAll(".filters")) el.hidden = view !== "list";
+  renderTabs(view);
   if (view !== "list") closeSearchPanel();
   renderSearchControls();
   if (view === "welcome") renderWelcome();
@@ -320,7 +449,8 @@ function openSearchPanel() {
 function selectProviderFilter(provider) {
   settings.provider = provider;
   if (provider !== "all" && settings.repo) {
-    const match = (state.data?.prs || []).find((pr) => pr.role === "author" && pr.repoUrl === settings.repo);
+    const role = activeRole();
+    const match = (state.data?.prs || []).find((pr) => pr.role === role && pr.repoUrl === settings.repo);
     if (match && match.provider !== provider) settings.repo = "";
   }
   saveSettings();
@@ -378,7 +508,7 @@ function renderSearchControls() {
     );
   }
   if (settings.repo) {
-    const allRepos = repositoryOptions(state.data?.prs || []);
+    const allRepos = repositoryOptions(state.data?.prs || [], activeRole());
     const selected = allRepos.find((o) => o.value === settings.repo);
     const label = selected ? selected.repo : "Selected repository";
     const title = selected ? selected.label : "Selected repository (unavailable)";
@@ -414,11 +544,12 @@ function renderSearchPanel() {
     return;
   }
 
-  const authored = (state.data.prs || []).filter((pr) => pr.role === "author");
-  const ghCount = authored.filter((pr) => pr.provider === "github").length;
-  const adoCount = authored.filter((pr) => pr.provider === "ado").length;
-  const scopedPrs = authored.filter((pr) => settings.provider === "all" || pr.provider === settings.provider);
-  const allOptions = repositoryOptions(scopedPrs);
+  const role = activeRole();
+  const rolePrs = (state.data.prs || []).filter((pr) => pr.role === role);
+  const ghCount = rolePrs.filter((pr) => pr.provider === "github").length;
+  const adoCount = rolePrs.filter((pr) => pr.provider === "ado").length;
+  const scopedPrs = rolePrs.filter((pr) => settings.provider === "all" || pr.provider === settings.provider);
+  const allOptions = repositoryOptions(scopedPrs, role);
   const query = state.query.trim();
   const repos = filterRepositoryOptions(allOptions, query);
 
@@ -434,7 +565,7 @@ function renderSearchPanel() {
   const sections = [];
   if (showProviders) {
     const pills = [
-      { id: "all", label: "All", count: authored.length },
+      { id: "all", label: "All", count: rolePrs.length },
       { id: "github", label: "GitHub", count: ghCount },
       { id: "ado", label: "Azure DevOps", count: adoCount },
     ].filter((p) => p.id === "all" || p.count > 0 || settings.provider === p.id);
@@ -504,12 +635,47 @@ function updatePanelActive() {
   if (state.panelIndex >= 0) opts[state.panelIndex]?.scrollIntoView({ block: "nearest" });
 }
 
+function adoOrgsWithoutGroups() {
+  return (state.data?.accounts || []).filter(
+    (a) => a.provider === "ado" && a.enabled && (!a.reviewerGroups || a.reviewerGroups.length === 0),
+  );
+}
+
+function openAdoGroupPicker(orgName) {
+  const picker = getGroupPicker(orgName);
+  picker.open = true;
+  openView("accounts");
+  loadGroupSuggestions(orgName);
+}
+
 function renderList() {
   hideStatusTooltip();
   const list = $("list");
   if (!state.data) { list.replaceChildren(); return; }
+  const isReview = state.tab === "review";
   const prs = visiblePrs().sort((a, b) => new Date(b.updated) - new Date(a.updated));
-  const groups = MINE_BUCKETS.map((b) => ({ ...b, items: prs.filter((p) => bucketOf(p) === b.id) })).filter((g) => g.items.length);
+  const buckets = isReview ? REVIEW_BUCKETS : MINE_BUCKETS;
+  const classifier = isReview ? reviewBucketOf : bucketOf;
+  const groups = buckets.map((b) => ({ ...b, items: prs.filter((p) => classifier(p) === b.id) })).filter((g) => g.items.length);
+  const unconfiguredAdoOrgs = isReview && settings.provider !== "github" ? adoOrgsWithoutGroups() : [];
+  const reviewNudge = !state.nudgeDismissed && unconfiguredAdoOrgs.length > 0
+    ? h("div", { class: "review-nudge" },
+        h("span", { class: "review-nudge-text" }, "Only direct Azure DevOps requests are shown."),
+        h("button", {
+          class: "review-nudge-action",
+          type: "button",
+          onclick: () => openAdoGroupPicker(unconfiguredAdoOrgs[0].label),
+        }, "Watch groups"),
+        h("button", {
+          class: "review-nudge-close",
+          type: "button",
+          title: "Dismiss",
+          "aria-label": "Dismiss tip",
+          onclick: () => { state.nudgeDismissed = true; localStorage.setItem("prc.adoGroupNudgeDismissed", "1"); renderList(); },
+        }, icon("close")),
+      )
+    : null;
+
   if (!groups.length) {
     const accounts = state.data.accounts || [];
     const allDisabled = accounts.length > 0 && accounts.every((a) => !a.enabled);
@@ -529,10 +695,14 @@ function renderList() {
         ? ["No matching pull requests", "No open pull requests in this repository."]
         : settings.provider !== "all"
           ? ["No matching pull requests", `No open ${PROVIDER[settings.provider] || settings.provider} pull requests.`]
-          : ["You're all caught up", "Open pull requests you create will show up here."];
+          : isReview
+            ? ["No reviews waiting", "Pull requests requesting your review will show up here."]
+            : ["You're all caught up", "Open pull requests you create will show up here."];
     const extraActions = [];
     if (state.query || settings.repo || settings.provider !== "all") {
       extraActions.push(h("button", { class: "btn", onclick: clearAllFilters }, "Clear filters"));
+    } else if (isReview && unconfiguredAdoOrgs.length > 0) {
+      extraActions.push(h("button", { class: "btn", onclick: () => openAdoGroupPicker(unconfiguredAdoOrgs[0].label) }, "Watch Azure DevOps groups"));
     } else {
       const ghCount = accounts.filter((a) => a.provider === "github").length;
       const adoCount = accounts.filter((a) => a.provider === "ado").length;
@@ -548,9 +718,32 @@ function renderList() {
     );
     return;
   }
-  list.replaceChildren(
-    ...groups.flatMap((g) => [h("div", { class: "group" }, g.title, h("span", { class: "gc" }, String(g.items.length))), ...g.items.map(prRow)]),
-  );
+
+  const children = [];
+  for (const g of groups) {
+    const bucketKey = `${state.tab}:${g.id}`;
+    const collapsed = !!state.collapsedBuckets[bucketKey];
+    children.push(
+      h("button", {
+        type: "button",
+        class: "group group-toggle",
+        "aria-expanded": String(!collapsed),
+        onclick: () => {
+          state.collapsedBuckets[bucketKey] = !state.collapsedBuckets[bucketKey];
+          state.cursor = -1;
+          renderList();
+        },
+      }, icon("chevron", "group-chevron"), g.title, h("span", { class: "gc" }, String(g.items.length))),
+    );
+    if (!collapsed) children.push(...g.items.map(prRow));
+  }
+  if (reviewNudge) children.push(reviewNudge);
+  const ghTrunc = (settings.provider === "all" || settings.provider === "github") && !!state.data?.providers?.github?.truncated;
+  const adoTrunc = (settings.provider === "all" || settings.provider === "ado") && !!state.data?.providers?.ado?.truncated;
+  if (isReview && (ghTrunc || adoTrunc)) {
+    children.push(h("div", { class: "list-note" }, "Showing the 100 newest review requests per source."));
+  }
+  list.replaceChildren(...children);
   applyCursor();
 }
 
@@ -559,6 +752,22 @@ const numberOf = (pr) => `${pr.provider === "github" ? "#" : "!"}${pr.number}`;
 function prRow(pr) {
   const open = state.expanded === pr.key;
   const st = status(pr);
+  const glyphName = st.icon || (st.sev === "bad" ? "x" : st.sev === "good" ? "check" : "warn");
+  const isReview = pr.role === "reviewer";
+  const subLabel = isReview && pr.author
+    ? `${pr.author} · ${pr.org}/${pr.repo} · ${numberOf(pr)}`
+    : `${pr.org}/${pr.repo} · ${numberOf(pr)}`;
+  const viaGroup = isReview && pr.reviewAssignment === "group" && pr.requestedGroups?.length
+    ? pr.requestedGroups[0] + (pr.requestedGroups.length > 1 ? ` +${pr.requestedGroups.length - 1}` : "")
+    : null;
+  const viaTag = viaGroup
+    ? h("div", { class: "pr-via" },
+        h("span", {
+          class: `via-tag${pr.groupApproved && !pr.myVote ? " good" : ""}`,
+          title: `Requested via ${pr.requestedGroups.join(", ")}${pr.groupApproved && !pr.myVote ? " · Approved by teammate" : ""}`,
+        }, pr.groupApproved && !pr.myVote ? `via ${viaGroup} · ✓` : `via ${viaGroup}`),
+      )
+    : null;
   return h(
     "div",
     {
@@ -579,13 +788,13 @@ function prRow(pr) {
         title: "",
         "aria-label": `Status: ${st.parts.join(". ")}`,
         "aria-describedby": "status-tooltip",
-        onmouseenter: (e) => showStatusTooltip(e.currentTarget, st),
+        onmouseenter: (e) => showStatusTooltip(e.currentTarget, pr),
         onmouseleave: (e) => { if (document.activeElement !== e.currentTarget && !e.relatedTarget?.closest?.("#status-tooltip")) hideStatusTooltip(); },
-        onfocus: (e) => showStatusTooltip(e.currentTarget, st),
+        onfocus: (e) => showStatusTooltip(e.currentTarget, pr),
         onblur: (e) => { if (!e.currentTarget.matches(":hover") && !$("status-tooltip").matches(":hover")) hideStatusTooltip(); },
-        onclick: (e) => showStatusTooltip(e.currentTarget, st),
+        onclick: (e) => showStatusTooltip(e.currentTarget, pr),
       },
-      icon(st.sev === "bad" ? "x" : st.sev === "good" ? "check" : "warn", `glyph ${st.sev}`),
+      icon(glyphName, `glyph ${st.sev}`),
     ),
     h(
       "div",
@@ -595,8 +804,9 @@ function prRow(pr) {
         "div",
         { class: "sub" },
         h("img", { class: `provider-icon ${pr.provider}`, src: PROVIDER_ICON[pr.provider], alt: PROVIDER[pr.provider], title: PROVIDER[pr.provider] }),
-        h("span", { class: "sub-text" }, `${pr.org}/${pr.repo} · ${numberOf(pr)}`),
+        h("span", { class: "sub-text" }, subLabel),
       ),
+      viaTag,
     ),
     h(
       "div",
@@ -618,9 +828,87 @@ function prRow(pr) {
   );
 }
 
-function showStatusTooltip(target, st) {
+const tooltipState = { key: null, anchor: null };
+
+function ensurePrDetails(pr, forceRetry = false) {
+  if (!pr || pr.detailsLoaded !== false) return;
+  const dk = prDetailKey(pr);
+  if (forceRetry) prDetailsErrors.delete(dk);
+  const cached = prDetailsCache.get(dk);
+  if (cached) {
+    pr.checks = cached.checks;
+    pr.policies = cached.policies ?? pr.policies;
+    pr.detailsLoaded = true;
+    refreshPrDetailSurface(pr.key);
+    return;
+  }
+  if (prDetailsInFlight.has(dk) || (!forceRetry && prDetailsErrors.has(dk))) return;
+  const targetKey = pr.key;
+  const targetUpdated = pr.updated;
+  const promise = loadPrDetails(pr)
+    .then((res) => {
+      if (prDetailsCache.size > 500) prDetailsCache.clear();
+      prDetailsCache.set(dk, { checks: res.checks, policies: res.policies ?? null });
+      prDetailsErrors.delete(dk);
+      const live = (state.data?.prs || []).find((p) => p.key === targetKey && p.updated === targetUpdated);
+      if (live) {
+        live.checks = res.checks;
+        live.policies = res.policies ?? live.policies;
+        live.detailsLoaded = true;
+      }
+      refreshPrDetailSurface(targetKey);
+    })
+    .catch((err) => {
+      prDetailsErrors.set(dk, err?.message || "Couldn't load details.");
+      refreshPrDetailSurface(targetKey);
+    })
+    .finally(() => {
+      prDetailsInFlight.delete(dk);
+    });
+  prDetailsInFlight.set(dk, promise);
+  if (forceRetry) refreshPrDetailSurface(targetKey);
+}
+
+function refreshPrDetailSurface(key) {
+  const pr = (state.data?.prs || []).find((p) => p.key === key);
+  if (!pr) return;
+  const row = document.querySelector(`.pr[data-key="${CSS.escape(key)}"]`);
+  if (row) {
+    const btn = row.querySelector(":scope > .status-icon");
+    if (btn) {
+      const st = status(pr);
+      const glyphName = st.icon || (st.sev === "bad" ? "x" : st.sev === "good" ? "check" : "warn");
+      btn.setAttribute("aria-label", `Status: ${st.parts.join(". ")}`);
+      btn.replaceChildren(icon(glyphName, `glyph ${st.sev}`));
+    }
+    if (state.expanded === key) {
+      const existing = row.querySelector(":scope > .detail");
+      if (existing) existing.replaceWith(detail(pr));
+    }
+  }
+  if (!$("status-tooltip").hidden && tooltipState.key === key && tooltipState.anchor?.isConnected) {
+    renderStatusTooltip(tooltipState.anchor, pr);
+  }
+}
+
+function showStatusTooltip(target, pr) {
+  tooltipState.key = pr.key;
+  tooltipState.anchor = target;
+  if (pr.detailsLoaded === false) ensurePrDetails(pr);
+  renderStatusTooltip(target, pr);
+}
+
+function renderStatusTooltip(target, pr) {
   const tip = $("status-tooltip");
-  const glyph = st.sev === "bad" ? "x" : st.sev === "good" ? "check" : "warn";
+  const st = status(pr);
+  const glyph = st.icon || (st.sev === "bad" ? "x" : st.sev === "good" ? "check" : "warn");
+  let detailNote = null;
+  if (pr.detailsLoaded === false) {
+    const err = prDetailsErrors.get(prDetailKey(pr));
+    detailNote = err
+      ? h("div", { class: "status-tooltip-note bad" }, "Couldn't load details.")
+      : h("div", { class: "status-tooltip-note" }, pr.provider === "github" ? "Loading check details…" : "Loading policies & builds…");
+  }
   tip.replaceChildren(
     h("div", { class: "status-tooltip-header" }, icon(glyph, `glyph ${st.sev}`), "Pull request status"),
     ...st.entries.map((e) =>
@@ -631,6 +919,7 @@ function showStatusTooltip(target, st) {
         e.details.length ? h("ul", { class: "status-tooltip-details" }, e.details.map((d) => h("li", {}, d))) : null,
       ),
     ),
+    detailNote,
   );
   tip.hidden = false;
   const app = $("app").getBoundingClientRect(), anchor = target.getBoundingClientRect(), b = tip.getBoundingClientRect();
@@ -638,7 +927,7 @@ function showStatusTooltip(target, st) {
   tip.style.top = `${Math.max(4, Math.min(anchor.top - app.top, app.height - b.height - 4))}px`;
 }
 
-const hideStatusTooltip = () => { $("status-tooltip").hidden = true; };
+const hideStatusTooltip = () => { $("status-tooltip").hidden = true; tooltipState.key = null; tooltipState.anchor = null; };
 $("status-tooltip").addEventListener("mouseleave", (e) => {
   if (!e.relatedTarget?.closest?.(".status-icon") && !document.activeElement?.matches?.(".status-icon")) hideStatusTooltip();
 });
@@ -657,25 +946,53 @@ function detail(pr) {
       passed ? line("check", "good", `${passed} passed`) : null,
     ];
   };
+  const isReview = pr.role === "reviewer";
+  const requestedText = pr.reviewAssignment === "group" && pr.requestedGroups?.length
+    ? pr.requestedGroups.join(", ") + (pr.groupApproved && !pr.myVote ? " (approved by teammate)" : "")
+    : "Direct request";
+  const detailsPending = pr.detailsLoaded === false;
+  const detailErr = detailsPending ? prDetailsErrors.get(prDetailKey(pr)) : null;
+  const detailPlaceholder = detailsPending
+    ? [
+        h("dt", {}, pr.provider === "github" ? "Checks" : "Policies"),
+        h("dd", {}, detailErr
+          ? h("div", { class: "line detail-loading" },
+              icon("warn", "glyph warn"),
+              h("span", { class: "name", title: detailErr }, "Couldn't load details"),
+              h("button", { type: "button", class: "link detail-retry", onclick: () => ensurePrDetails(pr, true) }, "Retry"),
+            )
+          : h("div", { class: "line detail-loading" },
+              icon("pending", "glyph warn"),
+              h("span", { class: "name" }, pr.provider === "github" ? "Loading checks…" : "Loading policies & builds…"),
+            )),
+      ]
+    : null;
+  const showChecks = !detailsPending && !(isReview && pr.provider === "ado" && !(pr.checks?.items?.length));
   return h(
     "div",
     { class: "detail" },
     h(
       "dl",
       { class: "kv" },
+      isReview && pr.author ? [h("dt", {}, "Author"), h("dd", {}, line(null, "", pr.author))] : null,
+      isReview ? [h("dt", {}, "Requested"), h("dd", {}, line(null, "", requestedText))] : null,
       h("dt", {}, "Branch"),
       h("dd", {}, h("code", { title: `${pr.head} → ${pr.base}` }, `${pr.head} → ${pr.base}`)),
       h("dt", {}, "Reviewers"),
       h("dd", {}, pr.reviewers.length ? pr.reviewers.map((r) => line(null, "", r.name + (r.required ? " (required)" : ""), r.vote ? voteText[r.vote] : "Pending")) : line(null, "", "None")),
-      pr.policies ? [h("dt", {}, "Policies"), h("dd", {}, resultLines(pr.policies))] : null,
-      h("dt", {}, pr.provider === "github" ? "Checks" : "Builds"),
-      h("dd", {}, resultLines(pr.checks.items || [])),
+      detailPlaceholder,
+      !detailsPending && pr.policies ? [h("dt", {}, "Policies"), h("dd", {}, resultLines(pr.policies))] : null,
+      showChecks ? [h("dt", {}, pr.provider === "github" ? "Checks" : "Builds"), h("dd", {}, resultLines(pr.checks.items || []))] : null,
     ),
   );
 }
 
 function toggle(key) {
   state.expanded = state.expanded === key ? null : key;
+  if (state.expanded) {
+    const pr = (state.data?.prs || []).find((p) => p.key === state.expanded);
+    if (pr && pr.detailsLoaded === false) ensurePrDetails(pr);
+  }
   renderList();
   const el = document.querySelector(`.pr[data-key="${CSS.escape(key)}"]`);
   el?.focus({ preventScroll: true });
@@ -695,7 +1012,7 @@ function renderBanner(view = activeView()) {
         h("div", {}, h("b", {}, `${PROVIDER[id]} needs attention`), h("p", {}, p.message || "Couldn't refresh right now."),
           p.lastSuccess ? h("p", {}, `Showing saved results from ${ago(p.lastSuccess)}.`) : null, p.fix ? cmd(null, p.fix) : null),
       ),
-      h("button", { class: "btn", onclick: () => refresh(true) }, "Retry"),
+      h("button", { class: "btn", onclick: () => refresh(true, { refreshAuth: true }) }, "Retry"),
     ),
   );
   b.hidden = false;
@@ -771,7 +1088,7 @@ function orgForm(onCancel) {
             await request("addOrganization", { name, tenant });
             state.addingOrganization = false;
             state.view = "list";
-            await refresh(true);
+            await refresh(false, { provider: "ado" });
           }
         } catch (err) { toast(err.message); }
       },
@@ -829,7 +1146,7 @@ function renderGitHubStep() {
       h("p", { class: "setup-copy" }, "Install GitHub CLI in Terminal, then sign in:"),
       h("div", { class: "cmds" }, cmd("Install", "winget install GitHub.cli"), cmd("Sign in", "gh auth login")),
       h("div", { class: "wizard-check" },
-        h("button", { class: "btn accent", disabled: state.loading, onclick: () => refresh(true) }, state.loading ? "Checking…" : "Check sign-in"),
+        h("button", { class: "btn accent", disabled: state.loading, onclick: () => refresh(true, { refreshAuth: true }) }, state.loading ? "Checking…" : "Check sign-in"),
         h("button", { class: "link", onclick: () => openUrl(INSTALL_URL.github) }, "Download installer"),
       ),
     ];
@@ -838,7 +1155,7 @@ function renderGitHubStep() {
       h("p", { class: "setup-copy" }, "Run this command in Terminal and finish signing in through your browser:"),
       h("div", { class: "cmds" }, cmd(null, "gh auth login")),
       h("div", { class: "wizard-check" },
-        h("button", { class: "btn accent", disabled: state.loading, onclick: () => refresh(true) }, state.loading ? "Checking…" : "Check sign-in"),
+        h("button", { class: "btn accent", disabled: state.loading, onclick: () => refresh(true, { refreshAuth: true }) }, state.loading ? "Checking…" : "Check sign-in"),
       ),
     ];
   }
@@ -891,7 +1208,7 @@ function renderAdoStep() {
       h("p", { class: "setup-copy" }, "Install Azure CLI in Terminal, then sign in:"),
       h("div", { class: "cmds" }, cmd("Install", "winget install Microsoft.AzureCLI"), cmd("Sign in", "az login --allow-no-subscriptions")),
       h("div", { class: "wizard-check" },
-        h("button", { class: anyConnected ? "btn" : "btn accent", disabled: state.loading, onclick: () => refresh(true) }, state.loading ? "Checking…" : "Check sign-in"),
+        h("button", { class: anyConnected ? "btn" : "btn accent", disabled: state.loading, onclick: () => refresh(true, { refreshAuth: true }) }, state.loading ? "Checking…" : "Check sign-in"),
         h("button", { class: "link", onclick: () => openUrl(INSTALL_URL.ado) }, "Install guide"),
       ),
     ];
@@ -901,7 +1218,7 @@ function renderAdoStep() {
       h("div", { class: "cmds" }, cmd(null, "az login --allow-no-subscriptions")),
       h("p", { class: "setup-note" }, "Works even if your work account does not have an Azure subscription."),
       h("div", { class: "wizard-check" },
-        h("button", { class: anyConnected ? "btn" : "btn accent", disabled: state.loading, onclick: () => refresh(true) }, state.loading ? "Checking…" : "Check sign-in"),
+        h("button", { class: anyConnected ? "btn" : "btn accent", disabled: state.loading, onclick: () => refresh(true, { refreshAuth: true }) }, state.loading ? "Checking…" : "Check sign-in"),
       ),
     ];
   }
@@ -988,10 +1305,12 @@ function renderHelp() {
       h(
         "ul",
         { class: "help-bullets" },
+        h("li", {}, h("strong", {}, "Switch views: "), "Use Mine for pull requests you opened and To review for pull requests waiting on your review."),
+        h("li", {}, h("strong", {}, "Azure DevOps groups: "), "Watch your teams or Entra/AAD reviewer groups per organization in Settings to include group review requests."),
         h("li", {}, h("strong", {}, "See details: "), "Click any row to inspect branch, reviewers, policies, and checks."),
         h("li", {}, h("strong", {}, "Open in browser: "), "Hover a row and click the open button, or press Enter."),
         h("li", {}, h("strong", {}, "Quick actions: "), "Right-click any row to open checks, visit the repo, or copy the link, branch, or Markdown."),
-        h("li", {}, h("strong", {}, "Filter your list: "), "Search by title, repo, branch, or PR number, pick a repo, or switch providers in More (⋯)."),
+        h("li", {}, h("strong", {}, "Filter your list: "), "Search by title, author, repo, group, branch, or PR number, or pick a repo."),
       ),
     ),
     h(
@@ -1002,6 +1321,7 @@ function renderHelp() {
         "div",
         { class: "kbd-table" },
         shortcut("Open or hide PR Companion", "Ctrl", "Alt", "P"),
+        shortcut("Switch between Mine and To review", "1", "2"),
         shortcut("Search pull requests", "/"),
         shortcut("Move selection", "↑", "↓", "J", "K"),
         shortcut("Expand or collapse details", "Space"),
@@ -1029,6 +1349,190 @@ function renderHelp() {
 const toggleSwitch = (checked, label, onchange) =>
   h("label", { class: "switch" }, h("input", { type: "checkbox", role: "switch", checked, "aria-label": label, onchange }), h("span"));
 
+const groupPickers = new Map();
+const groupSearchTimers = new Map();
+const DEMO_ADO_SUGGESTIONS = [
+  { id: "11111111-1111-1111-1111-111111111111", name: "Platform Reviewers", email: "platform-reviewers@contoso.com", source: "pr" },
+  { id: "22222222-2222-2222-2222-222222222222", name: "Deploy Config Approvers", email: "deploy-approvers@contoso.com", source: "pr" },
+  { id: "33333333-3333-3333-3333-333333333333", name: "Platform Team", email: "Platform", source: "team" },
+  { id: "44444444-4444-4444-4444-444444444444", name: "Security Review Board", email: "sec-review@contoso.com", source: "search" },
+];
+
+function getGroupPicker(orgName) {
+  let picker = groupPickers.get(orgName);
+  if (!picker) {
+    picker = { open: false, query: "", loading: false, error: null, suggestions: null, results: null, busyIds: new Set(), seq: 0 };
+    groupPickers.set(orgName, picker);
+  }
+  return picker;
+}
+
+async function loadGroupSuggestions(orgName) {
+  const picker = getGroupPicker(orgName);
+  const seq = ++picker.seq;
+  picker.loading = true;
+  picker.error = null;
+  updateOrgPickerResults(orgName);
+  try {
+    const groups = demo
+      ? await new Promise((resolve) => setTimeout(() => resolve(DEMO_ADO_SUGGESTIONS.slice(0, 3)), 180))
+      : (await request("suggestReviewerGroups", { organization: orgName })).groups || [];
+    if (picker.seq !== seq) return;
+    picker.suggestions = groups;
+    picker.loading = false;
+  } catch (err) {
+    if (picker.seq !== seq) return;
+    picker.loading = false;
+    picker.error = err.message;
+  }
+  updateOrgPickerResults(orgName);
+}
+
+async function runGroupSearch(orgName, query) {
+  const picker = getGroupPicker(orgName);
+  const trimmed = query.trim();
+  const seq = ++picker.seq;
+  if (trimmed.length < 2) {
+    picker.results = null;
+    picker.error = null;
+    picker.loading = false;
+    if (!picker.suggestions) loadGroupSuggestions(orgName);
+    else updateOrgPickerResults(orgName);
+    return;
+  }
+  picker.loading = true;
+  picker.error = null;
+  updateOrgPickerResults(orgName);
+  try {
+    const groups = demo
+      ? await new Promise((resolve) =>
+          setTimeout(() => resolve(DEMO_ADO_SUGGESTIONS.filter((g) => g.name.toLowerCase().includes(trimmed.toLowerCase()) || (g.email || "").toLowerCase().includes(trimmed.toLowerCase()))), 180),
+        )
+      : (await request("searchReviewerGroups", { organization: orgName, query: trimmed })).groups || [];
+    if (picker.seq !== seq) return;
+    picker.results = groups;
+    picker.loading = false;
+  } catch (err) {
+    if (picker.seq !== seq) return;
+    picker.loading = false;
+    picker.error = err.message;
+  }
+  updateOrgPickerResults(orgName);
+}
+
+async function toggleWatchedGroup(account, group, watching) {
+  const orgName = account.label;
+  const picker = getGroupPicker(orgName);
+  picker.busyIds.add(group.id.toLowerCase());
+  updateOrgPickerResults(orgName);
+  try {
+    if (demo) {
+      account.reviewerGroups = account.reviewerGroups || [];
+      if (watching) {
+        account.reviewerGroups = account.reviewerGroups.filter((g) => g.id.toLowerCase() !== group.id.toLowerCase());
+      } else if (!account.reviewerGroups.some((g) => g.id.toLowerCase() === group.id.toLowerCase())) {
+        account.reviewerGroups.push({ id: group.id, name: group.name, email: group.email || null });
+      }
+      renderAccounts();
+      return;
+    }
+    if (watching) {
+      await request("removeReviewerGroup", { organization: orgName, groupId: group.id });
+      account.reviewerGroups = (account.reviewerGroups || []).filter((g) => g.id.toLowerCase() !== group.id.toLowerCase());
+    } else {
+      await request("addReviewerGroup", { organization: orgName, groupId: group.id, name: group.name, email: group.email || "" });
+      account.reviewerGroups = [...(account.reviewerGroups || []), { id: group.id, name: group.name, email: group.email || null }];
+    }
+    updateOrgGroupShelf(account);
+    refresh(false, { provider: "ado" });
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    picker.busyIds.delete(group.id.toLowerCase());
+    updateOrgPickerResults(orgName);
+  }
+}
+
+function buildGroupResultsNodes(account) {
+  const picker = getGroupPicker(account.label);
+  const query = picker.query.trim();
+  const watchedIds = new Set((account.reviewerGroups || []).map((g) => g.id.toLowerCase()));
+  if (picker.loading) {
+    return [h("div", { class: "group-picker-status" }, query.length >= 2 ? "Searching Azure DevOps groups…" : "Loading suggested groups…")];
+  }
+  if (picker.error) {
+    return [h("div", { class: "group-picker-status bad" }, picker.error)];
+  }
+  const list = query.length >= 2 ? picker.results || [] : picker.suggestions || [];
+  if (!list.length) {
+    return [
+      h("div", { class: "group-picker-status" },
+        query.length >= 2
+          ? `No groups match "${query}".`
+          : "No suggested groups yet. Type at least 2 characters to search ADO teams or Entra/AAD groups."),
+    ];
+  }
+  const sourceLabel = { pr: "From your PRs", team: "Your team", search: "Directory" };
+  return [
+    h("div", { class: "group-results" },
+      ...list.map((g) => {
+        const isWatching = watchedIds.has(g.id.toLowerCase());
+        const busy = picker.busyIds.has(g.id.toLowerCase());
+        const subParts = [sourceLabel[g.source], g.email].filter(Boolean);
+        return h("div", { class: "group-option" },
+          h("div", { class: "group-option-info" },
+            h("div", { class: "group-option-name", title: g.name }, g.name),
+            subParts.length ? h("div", { class: "group-option-sub", title: subParts.join(" · ") }, subParts.join(" · ")) : null,
+          ),
+          h("button", {
+            type: "button",
+            class: `group-option-btn${isWatching ? " watching" : ""}`,
+            disabled: busy,
+            onclick: () => toggleWatchedGroup(account, g, isWatching),
+          }, isWatching ? "Watching ✓" : "Watch"),
+        );
+      }),
+    ),
+  ];
+}
+
+function updateOrgPickerResults(orgName) {
+  const wrap = document.querySelector(`.group-results-wrap[data-org="${CSS.escape(orgName)}"]`);
+  if (!wrap) return;
+  const account = (state.data?.accounts || []).find((a) => a.provider === "ado" && a.label === orgName);
+  if (!account) return;
+  wrap.replaceChildren(...buildGroupResultsNodes(account));
+}
+
+function updateOrgGroupShelf(account) {
+  const chipsWrap = document.querySelector(`.org-group-chips-wrap[data-org="${CSS.escape(account.label)}"]`);
+  const labelEl = document.querySelector(`.org-groups-label[data-org="${CSS.escape(account.label)}"]`);
+  if (!chipsWrap || !labelEl) { renderAccounts(); return; }
+  const watched = account.reviewerGroups || [];
+  labelEl.textContent = watched.length ? `Review groups (${watched.length})` : "Review groups";
+  chipsWrap.replaceChildren(buildWatchedGroupChips(account));
+  updateOrgPickerResults(account.label);
+}
+
+function buildWatchedGroupChips(account) {
+  const watched = account.reviewerGroups || [];
+  if (!watched.length) return h("div", { class: "org-groups-empty" }, "Direct review requests only.");
+  return h("div", { class: "group-chips" },
+    ...watched.map((g) =>
+      h("span", { class: "filter-chip", title: g.email ? `${g.name} (${g.email})` : g.name },
+        h("span", { class: "filter-chip-label" }, g.name),
+        h("button", {
+          type: "button",
+          class: "filter-chip-remove",
+          title: `Stop watching ${g.name}`,
+          "aria-label": `Stop watching ${g.name}`,
+          onclick: () => toggleWatchedGroup(account, g, true),
+        }, icon("close")),
+      ),
+    ),
+  );
+}
+
 function renderAccounts() {
   const accts = state.data?.accounts || [];
   const ghAccounts = accts.filter((a) => a.provider === "github");
@@ -1036,32 +1540,104 @@ function renderAccounts() {
   const ghStatus = providerStatus(state.data, "github");
   const adoStatus = providerStatus(state.data, "ado");
 
-  const cards = (list, provider) =>
-    list.map((a) =>
+  const ghCards = ghAccounts.map((a) =>
+    h(
+      "div",
+      { class: "card" },
+      h("div", { class: "text" }, h("div", {}, a.label), h("div", { class: `desc${a.ok ? "" : " bad"}` }, a.scope)),
+      toggleSwitch(a.enabled, `Show pull requests from ${a.label}`, async (e) => {
+        const enabled = e.target.checked;
+        try {
+          if (demo) { a.enabled = enabled; render(); }
+          else { await request("toggleAccount", { accountId: a.id, enabled }); await refresh(false, { provider: "github" }); }
+        } catch (err) { e.target.checked = !enabled; toast(err.message); }
+      }),
+    ),
+  );
+
+  const adoCards = adoAccounts.map((a) => {
+    const picker = getGroupPicker(a.label);
+    const watched = a.reviewerGroups || [];
+    const searchInput = picker.open
+      ? h("input", {
+          type: "search",
+          class: "group-search-input",
+          value: picker.query,
+          placeholder: "Search ADO teams or Entra/AAD groups…",
+          "aria-label": `Search reviewer groups in ${a.label}`,
+          autocomplete: "off",
+          oninput: (e) => {
+            picker.query = e.target.value;
+            clearTimeout(groupSearchTimers.get(a.label));
+            const timer = setTimeout(() => runGroupSearch(a.label, picker.query), 250);
+            groupSearchTimers.set(a.label, timer);
+          },
+          onkeydown: (e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              clearTimeout(groupSearchTimers.get(a.label));
+              runGroupSearch(a.label, picker.query);
+            }
+          },
+        })
+      : null;
+
+    return h(
+      "div",
+      { class: "card ado-org-card" },
       h(
         "div",
-        { class: "card" },
+        { class: "card-head" },
         h("div", { class: "text" }, h("div", {}, a.label), h("div", { class: `desc${a.ok ? "" : " bad"}` }, a.scope)),
         toggleSwitch(a.enabled, `Show pull requests from ${a.label}`, async (e) => {
           const enabled = e.target.checked;
           try {
             if (demo) { a.enabled = enabled; render(); }
-            else { await request("toggleAccount", { accountId: a.id, enabled }); await refresh(true); }
+            else { await request("toggleAccount", { accountId: a.id, enabled }); await refresh(false, { provider: "ado" }); }
           } catch (err) { e.target.checked = !enabled; toast(err.message); }
         }),
-        provider === "ado"
-          ? h("button", {
-              class: "link",
-              onclick: async () => {
-                try {
-                  if (demo) { state.data.accounts = state.data.accounts.filter((i) => i.id !== a.id); render(); }
-                  else { await request("removeOrganization", { name: a.label }); await refresh(true); }
-                } catch (err) { toast(err.message); }
-              },
-            }, "Remove")
-          : null,
+        h("button", {
+          class: "link",
+          type: "button",
+          onclick: async () => {
+            try {
+              if (demo) { state.data.accounts = state.data.accounts.filter((i) => i.id !== a.id); render(); }
+              else { await request("removeOrganization", { name: a.label }); await refresh(false, { provider: "ado" }); }
+            } catch (err) { toast(err.message); }
+          },
+        }, "Remove"),
       ),
+      a.enabled
+        ? h(
+            "div",
+            { class: "org-groups" },
+            h(
+              "div",
+              { class: "org-groups-head" },
+              h("span", { class: "org-groups-label", "data-org": a.label }, watched.length ? `Review groups (${watched.length})` : "Review groups"),
+              h("button", {
+                type: "button",
+                class: "link",
+                onclick: () => {
+                  picker.open = !picker.open;
+                  renderAccounts();
+                  if (picker.open && !picker.suggestions) loadGroupSuggestions(a.label);
+                },
+              }, picker.open ? "Done" : watched.length ? "Manage" : "+ Add groups"),
+            ),
+            h("div", { class: "org-group-chips-wrap", "data-org": a.label }, buildWatchedGroupChips(a)),
+            picker.open
+              ? h(
+                  "div",
+                  { class: "group-picker" },
+                  searchInput,
+                  h("div", { class: "group-results-wrap", "data-org": a.label }, ...buildGroupResultsNodes(a)),
+                )
+              : null,
+          )
+        : null,
     );
+  });
 
   const ghEmptyHelper = !ghAccounts.length
     ? h("div", { class: "inline-setup" },
@@ -1069,7 +1645,7 @@ function renderAccounts() {
         ghStatus === "not_installed" ? cmd("Install", "winget install GitHub.cli") : null,
         cmd("Sign in", "gh auth login"),
         h("div", { class: "setup-links" },
-          h("button", { class: "link", onclick: () => refresh(true) }, "Check sign-in"),
+          h("button", { class: "link", onclick: () => refresh(true, { refreshAuth: true }) }, "Check sign-in"),
           ghStatus === "not_installed" ? h("button", { class: "link", onclick: () => openUrl(INSTALL_URL.github) }, "Download from cli.github.com") : null,
         ),
       )
@@ -1081,7 +1657,7 @@ function renderAccounts() {
         adoStatus === "not_installed" ? cmd("Install", "winget install Microsoft.AzureCLI") : null,
         cmd("Sign in", "az login --allow-no-subscriptions"),
         h("div", { class: "setup-links" },
-          h("button", { class: "link", onclick: () => refresh(true) }, "Check sign-in"),
+          h("button", { class: "link", onclick: () => refresh(true, { refreshAuth: true }) }, "Check sign-in"),
           adoStatus === "not_installed" ? h("button", { class: "link", onclick: () => openUrl(INSTALL_URL.ado) }, "Install guide") : null,
         ),
       )
@@ -1093,14 +1669,14 @@ function renderAccounts() {
       h("h2", {}, "Settings"),
       h("div", { class: "setup-head", style: { "margin-top": "18px" } }, providerBadge("github"), h("h3", {}, "GitHub accounts"), statusPill("github")),
       h("p", { class: "hint" }, "Turn accounts on or off to choose which GitHub pull requests show up in your list."),
-      ...cards(ghAccounts, "github"),
+      ...ghCards,
       ghEmptyHelper,
       ghAccounts.length
-        ? h("button", { class: "link add", onclick: () => copyText("gh auth login", "sign-in command", "Copied gh auth login — run it in Terminal, then click Refresh.") }, "Connect another GitHub account")
+        ? h("button", { class: "link add", onclick: () => { state.recheckAuth = true; copyText("gh auth login", "sign-in command", "Copied gh auth login — run it in Terminal, then click Refresh."); } }, "Connect another GitHub account")
         : null,
       h("div", { class: "setup-head", style: { "margin-top": "20px" } }, providerBadge("ado"), h("h3", {}, "Azure DevOps organizations"), statusPill("ado")),
-      h("p", { class: "hint" }, "Add your Azure DevOps organizations to see pull requests from those teams."),
-      ...cards(adoAccounts, "ado"),
+      h("p", { class: "hint" }, "Add organizations and watch reviewer groups to surface team and Entra/AAD review requests."),
+      ...adoCards,
       adoEmptyHelper,
       state.addingOrganization ? orgForm(() => { state.addingOrganization = false; render(); }) : h("button", { class: "link add", onclick: () => { state.addingOrganization = true; render(); } }, "Add organization"),
     ].filter(Boolean),
@@ -1195,6 +1771,8 @@ document.addEventListener("keydown", (e) => {
     const b = (document.activeElement?.closest?.(".pr") || rows()[state.cursor]).getBoundingClientRect();
     prMenu(currentPr(), b.left + 12, b.top + 12);
   } else if (e.key === "/") { e.preventDefault(); $("search").focus(); }
+  else if (e.key === "1") { e.preventDefault(); setTab("mine"); }
+  else if (e.key === "2") { e.preventDefault(); setTab("review"); }
   else if (e.key === "ArrowDown" || e.key === "j") { e.preventDefault(); moveCursor(1); }
   else if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); moveCursor(-1); }
   else if (e.key === "Enter" && currentPr()) { e.preventDefault(); openUrl(currentPr().url); }
@@ -1305,6 +1883,8 @@ $("search-panel").addEventListener("mousedown", (e) => e.preventDefault());
 document.addEventListener("mousedown", (e) => { if (!e.target.closest(".filters")) closeSearchPanel(); });
 $("refresh").addEventListener("click", () => refresh(true));
 $("help-btn").addEventListener("click", () => (activeView() === "help" ? closeSubView() : openView("help")));
+$("tab-mine")?.addEventListener("click", () => setTab("mine"));
+$("tab-review")?.addEventListener("click", () => setTab("review"));
 
 // ---------- loading ----------
 function showStatus(text) { const s = $("status"); s.textContent = text; s.hidden = !text; }
@@ -1317,25 +1897,50 @@ function toast(text, ms = 1800) {
   toastTimer = setTimeout(() => (t.hidden = true), ms);
 }
 
-async function refresh(force) {
-  if (state.loading) { state.refreshAgain = true; return; }
+async function refresh(force, options = {}) {
+  const provider = options.provider || "all";
+  const refreshAuth = !!options.refreshAuth || state.recheckAuth || needsSetup(state.data) || bannerFailures(state.data).length > 0;
+  if (state.loading) {
+    const prev = state.pendingRefresh;
+    state.pendingRefresh = {
+      force: (prev?.force ?? false) || !!force,
+      refreshAuth: (prev?.refreshAuth ?? false) || refreshAuth,
+      provider: !prev || prev.provider === provider ? provider : "all",
+    };
+    return;
+  }
+  if (refreshAuth) state.recheckAuth = false;
   state.loading = true;
   $("refresh").classList.add("spinning");
   renderFooter();
   if (activeView() === "setup") renderSetup();
   try {
-    state.data = await load(force);
+    const data = await load(!!force, { refreshAuth, provider });
+    applyCachedDetails(data?.prs);
+    state.data = data;
     state.loadedAt = Date.now();
     showStatus("");
-    send({ type: "badge", count: (state.data?.prs || []).filter((p) => p.role === "author" && bucketOf(p) === "action").length });
+    const allPrs = state.data?.prs || [];
+    const actionCount = allPrs.filter((p) => p.role === "author" && bucketOf(p) === "action").length;
+    const directReviewCount = allPrs.filter((p) => p.role === "reviewer" && !p.draft && !p.myVote && p.reviewAssignment !== "group").length;
+    send({ type: "badge", count: actionCount + directReviewCount });
   } catch (err) {
     showStatus(`Couldn't load pull requests. ${err.message}`);
   } finally {
     state.loading = false;
     $("refresh").classList.remove("spinning");
     render();
-    if (state.refreshAgain) { state.refreshAgain = false; refresh(true); }
+    if (state.pendingRefresh) {
+      const next = state.pendingRefresh;
+      state.pendingRefresh = null;
+      refresh(next.force, { refreshAuth: next.refreshAuth, provider: next.provider });
+    }
   }
+}
+
+function onBackgroundRefresh() {
+  if (state.loading || activeView() !== "list") return;
+  refresh(true);
 }
 
 const cmd = (who, text) =>
@@ -1345,7 +1950,7 @@ const cmd = (who, text) =>
 let lastShown = 0;
 function onShown() {
   closeSearchPanel();
-  if (Date.now() - state.loadedAt > 60000) refresh(false);
+  if (Date.now() - state.loadedAt > 3 * 60000) refresh(false);
   else renderFooter();
   if (Date.now() - lastShown > 5 * 60000) { state.expanded = null; state.cursor = -1; render(); }
   lastShown = Date.now();
@@ -1362,7 +1967,7 @@ function setDemo(mode, view) {
 }
 
 setInterval(renderFooter, 30000);
-setInterval(() => { if (!document.hidden) refresh(false); }, 5 * 60000);
+if (demo) setInterval(() => { if (!document.hidden) refresh(false); }, 5 * 60000);
 if (new URLSearchParams(location.search).has("dev") && $("dev-badge")) $("dev-badge").hidden = false;
 if (demo) document.body.classList.toggle("demo-frame", !new URLSearchParams(location.search).has("fill"));
 send({ type: "clientReady", demo });
@@ -1407,6 +2012,41 @@ function demoData() {
     pr("github", "contoso", "docs", 377, "Draft: Architecture overview for the sync service", "alex/sync-arch", t(60 * 50), {
       draft: true, review: "pending", checks: ck([{ name: "markdown-lint", state: "success", duration: "20s" }]), reviewers: [],
     }),
+    pr("github", "contoso", "web-portal", 4835, "Migrate OAuth callback handler to PKCE", "priya/pkce-callback", t(18), {
+      role: "reviewer", author: "priya-shah", reviewAssignment: "direct", review: "pending", detailsLoaded: false,
+      checks: { state: "success", total: 0, failed: 0, passed: 0, items: [] },
+      reviewers: [{ name: "alex-dev", vote: null }],
+    }),
+    pr("ado", "Platform", "deploy-config", 30560, "Add retry jitter to regional queue consumers", "users/sam/queue-jitter", t(52), {
+      role: "reviewer", author: "Sam Rivera", reviewAssignment: "direct", conflicts: true, review: "pending", detailsLoaded: false,
+      checks: ck([]),
+      reviewers: [{ name: "Alex Doe", vote: null, required: true }],
+    }),
+    pr("github", "contoso", "cli", 2214, "Cache credential probe result for 60s", "jordan/cache-probe", t(95), {
+      role: "reviewer", author: "jordan-kim", reviewAssignment: "group", requestedGroups: ["cli-maintainers"], review: "pending", detailsLoaded: false,
+      checks: { state: "pending", total: 0, failed: 0, passed: 0, items: [] },
+      reviewers: [{ name: "cli-maintainers", vote: null }],
+    }),
+    pr("ado", "Platform", "telemetry-agent", 11842, "Emit histogram buckets for cold-start latency", "users/morgan/cold-start", t(140), {
+      role: "reviewer", author: "Morgan Lee", reviewAssignment: "group", requestedGroups: ["Platform Reviewers"], groupApproved: false, review: "pending", detailsLoaded: false,
+      checks: ck([]),
+      reviewers: [{ name: "Platform Reviewers", vote: null, required: true }],
+    }),
+    pr("ado", "Platform", "deploy-config", 30519, "Bump Redis client pool size for West US", "users/casey/redis-pool", t(240), {
+      role: "reviewer", author: "Casey Park", reviewAssignment: "group", requestedGroups: ["Platform Reviewers"], groupApproved: true, review: "approved", detailsLoaded: false,
+      checks: ck([]),
+      reviewers: [{ name: "Platform Reviewers", vote: "approved" }, { name: "Priya Shah", vote: "approved" }],
+    }),
+    pr("ado", "Platform", "telemetry-agent", 11801, "Switch heartbeat exporter to gzip framing", "users/taylor/gzip-heartbeat", t(310), {
+      role: "reviewer", author: "Taylor Lin", reviewAssignment: "direct", myVote: "approved", review: "approved", detailsLoaded: false,
+      checks: ck([]),
+      reviewers: [{ name: "Alex Doe", vote: "approved" }],
+    }),
+    pr("github", "contoso", "web-portal", 4840, "WIP: Redesign notification preferences panel", "jordan/notif-prefs", t(420), {
+      role: "reviewer", author: "jordan-kim", reviewAssignment: "direct", draft: true, review: "pending", detailsLoaded: false,
+      checks: { state: "success", total: 0, failed: 0, passed: 0, items: [] },
+      reviewers: [{ name: "alex-dev", vote: null }],
+    }),
   ].map((item) => ({ ...item, mergeReady: item.review === "approved" && item.checks.state === "success" }));
   if (demoState.mode === "signedout") {
     return {
@@ -1447,7 +2087,42 @@ function demoData() {
     providers: { github: { ok: true, status: "ready" }, ado: adoState },
     accounts: [
       { id: "gh1", provider: "github", label: "alex-dev · github.com", ok: true, enabled: true, scope: "All repositories" },
-      { id: "ado1", provider: "ado", label: "contoso", ok: adoState.ok, enabled: true, scope: "dev.azure.com/contoso", fix: adoState.fix },
+      {
+        id: "ado1", provider: "ado", label: "contoso", ok: adoState.ok, enabled: true, scope: "dev.azure.com/contoso", fix: adoState.fix,
+        reviewerGroups: [{ id: "11111111-1111-1111-1111-111111111111", name: "Platform Reviewers", email: "platform-reviewers@contoso.com" }],
+      },
+    ],
+  };
+}
+
+function demoPrDetails(pr) {
+  const ck = (items) => {
+    const failed = items.filter((i) => i.state === "failure").length, passed = items.filter((i) => i.state === "success").length;
+    return { state: !items.length ? "unknown" : failed ? "failure" : passed === items.length ? "success" : "pending", total: items.length, failed, passed, items };
+  };
+  if (pr.provider === "github") {
+    if (pr.number === 2214) {
+      return { checks: ck([{ name: "build (windows)", state: "success", duration: "3m" }, { name: "test", state: "pending", duration: "running" }]) };
+    }
+    if (pr.number === 4840) {
+      return { checks: ck([{ name: "lint", state: "success", duration: "35s" }]) };
+    }
+    return { checks: ck([{ name: "build (windows)", state: "success", duration: "4m" }, { name: "unit", state: "success", duration: "2m" }]) };
+  }
+  if (pr.number === 30560) {
+    return {
+      checks: ck([{ name: "Deploy-Config-CI", state: "failure", duration: "5m" }]),
+      policies: [
+        { name: "Minimum reviewers", state: "pending", note: "0 of 2" },
+        { name: "Build: Deploy-Config-CI", state: "failure", note: "Failed" },
+      ],
+    };
+  }
+  return {
+    checks: ck([{ name: `${pr.repo}-CI`, state: "success", duration: "4m" }]),
+    policies: [
+      { name: "Minimum reviewers", state: pr.myVote || pr.groupApproved ? "success" : "pending", note: pr.myVote || pr.groupApproved ? "Approved" : "Waiting" },
+      { name: `Build: ${pr.repo}-CI`, state: "success", note: "Passed" },
     ],
   };
 }
