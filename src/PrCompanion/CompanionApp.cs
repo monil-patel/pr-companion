@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -19,6 +20,76 @@ internal sealed record AppInfo(string Name, string Id, string OpenLabel, Keys Ho
 
 internal static class CompanionApp
 {
+    internal const int HResultResourceInUse = unchecked((int)0x800700AA);
+    internal const int HResultSharingViolation = unchecked((int)0x80070020);
+    internal static readonly TimeSpan[] WebViewRetryDelays =
+    [
+        TimeSpan.FromMilliseconds(250),
+        TimeSpan.FromMilliseconds(500),
+        TimeSpan.FromSeconds(1),
+        TimeSpan.FromMilliseconds(1500),
+        TimeSpan.FromSeconds(2),
+        TimeSpan.FromMilliseconds(2500),
+        TimeSpan.FromSeconds(3),
+    ];
+
+    internal static string ExitSignalName(string appId) => $@"Local\{appId}.Exit";
+
+    internal static bool RequestExit(string appId)
+    {
+        if (!EventWaitHandle.TryOpenExisting(ExitSignalName(appId), out var exit))
+            return false;
+        using (exit) exit.Set();
+        return true;
+    }
+
+    internal static bool IsTransientWebViewLock(Exception ex)
+    {
+        for (var current = ex; current is not null; current = current.InnerException)
+        {
+            if (current.HResult is HResultResourceInUse or HResultSharingViolation)
+                return true;
+        }
+        return false;
+    }
+
+    internal static async Task<T> RunWithWebViewRetryAsync<T>(
+        Func<CancellationToken, Task<T>> operation,
+        TimeSpan[]? delays = null,
+        Action<int, Exception, TimeSpan>? onRetry = null,
+        CancellationToken cancellationToken = default)
+    {
+        var backoff = delays ?? WebViewRetryDelays;
+        for (var attempt = 0; ; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                return await operation(cancellationToken);
+            }
+            catch (Exception ex) when (attempt < backoff.Length && IsTransientWebViewLock(ex))
+            {
+                var delay = backoff[attempt];
+                onRetry?.Invoke(attempt + 1, ex, delay);
+                await Task.Delay(delay, cancellationToken);
+            }
+        }
+    }
+
+    internal static void WaitForWebViewExit(uint? browserProcessId, int timeoutMs = 2000)
+    {
+        if (browserProcessId is not > 0 || browserProcessId > int.MaxValue) return;
+        try
+        {
+            using var process = Process.GetProcessById((int)browserProcessId.Value);
+            if (process.ProcessName.Equals("msedgewebview2", StringComparison.OrdinalIgnoreCase))
+                process.WaitForExit(timeoutMs);
+        }
+        catch (ArgumentException) { }
+        catch (InvalidOperationException) { }
+        catch (Win32Exception) { }
+    }
+
     public static void Run(AppInfo app, Action<PopupForm> configure)
     {
         // Keep prod and dev builds as distinct taskbar icons when running side by side.
@@ -26,8 +97,8 @@ internal static class CompanionApp
         using var mutex = new Mutex(true, $@"Local\{app.Id}", out var first);
         using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\{app.Id}.Show");
         if (!first) { showSignal.Set(); return; }
-        // Lets dev scripts and a future updater close the app cleanly so WebView2 releases its data folder.
-        using var exitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\{app.Id}.Exit");
+        // Lets dev scripts and the updater close the app cleanly so WebView2 releases its data folder.
+        using var exitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, ExitSignalName(app.Id));
         ApplicationConfiguration.Initialize();
         var launchPoint = Cursor.Position;
         var background = Environment.GetCommandLineArgs().Contains("--background");
@@ -49,7 +120,9 @@ internal sealed class TrayContext : ApplicationContext
     private readonly System.Windows.Forms.Timer refreshTimer;
     private readonly RegisteredWaitHandle showWait;
     private readonly RegisteredWaitHandle exitWait;
+    private readonly CancellationTokenSource startupCts = new();
     private PopupForm? popup;
+    private bool exiting;
 
     public TrayContext(AppInfo app, Action<PopupForm> configure, EventWaitHandle showSignal, EventWaitHandle exitSignal, Point? showAt)
     {
@@ -77,7 +150,7 @@ internal sealed class TrayContext : ApplicationContext
         refreshTimer.Start();
 
         var sync = SynchronizationContext.Current!;
-        showWait = ThreadPool.RegisterWaitForSingleObject(showSignal, (_, _) => sync.Post(_ => popup?.ShowPopup(Cursor.Position), null), null, -1, false);
+        showWait = ThreadPool.RegisterWaitForSingleObject(showSignal, (_, _) => sync.Post(_ => { if (!exiting) popup?.ShowPopup(Cursor.Position); }, null), null, -1, false);
         exitWait = ThreadPool.RegisterWaitForSingleObject(exitSignal, (_, _) => sync.Post(_ => ExitThread(), null), null, -1, true);
         _ = StartAsync(showAt);
         _ = Updater.CheckAsync(app, interactive: false);
@@ -87,14 +160,44 @@ internal sealed class TrayContext : ApplicationContext
     {
         try
         {
-            var env = await CoreWebView2Environment.CreateAsync(null, app.DataFolder);
-            popup = new PopupForm(app);
-            popup.ActionCountChanged += count =>
-                tray.Text = count > 0 ? $"{app.Name} ({count} need attention)" : app.Name;
-            configure(popup);
+            // Retry briefly if an outgoing instance's WebView2 process is still releasing the User Data Folder lock.
+            popup = await CompanionApp.RunWithWebViewRetryAsync(
+                async ct =>
+                {
+                    var env = await CoreWebView2Environment.CreateAsync(null, app.DataFolder);
+                    ct.ThrowIfCancellationRequested();
+                    var candidate = new PopupForm(app);
+                    try
+                    {
+                        candidate.ActionCountChanged += count =>
+                        {
+                            if (!exiting) tray.Text = count > 0 ? $"{app.Name} ({count} need attention)" : app.Name;
+                        };
+                        configure(candidate);
+                        await candidate.InitAsync(env);
+                        ct.ThrowIfCancellationRequested();
+                        return candidate;
+                    }
+                    catch
+                    {
+                        candidate.Dispose();
+                        throw;
+                    }
+                },
+                onRetry: (attempt, ex, delay) => AppLog.Write("app.webview.retry", new
+                {
+                    attempt,
+                    delayMs = (int)delay.TotalMilliseconds,
+                    hresult = $"0x{ex.HResult:X8}",
+                    error = ex.Message,
+                }),
+                cancellationToken: startupCts.Token);
+
             popup.FormClosed += (_, _) => ExitThread();
-            await popup.InitAsync(env);
             if (showAt != null) popup.ShowPopup(showAt);
+        }
+        catch (OperationCanceledException) when (exiting)
+        {
         }
         catch (WebView2RuntimeNotFoundException)
         {
@@ -128,13 +231,19 @@ internal sealed class TrayContext : ApplicationContext
 
     protected override void ExitThreadCore()
     {
+        if (exiting) return;
+        exiting = true;
+        startupCts.Cancel();
+        startupCts.Dispose();
         refreshTimer.Stop();
         refreshTimer.Dispose();
         showWait.Unregister(null);
         exitWait.Unregister(null);
         tray.Visible = false;
         tray.Dispose();
+        var webViewPid = popup?.WebViewProcessId;
         popup?.Dispose();
+        CompanionApp.WaitForWebViewExit(webViewPid);
         base.ExitThreadCore();
     }
 }

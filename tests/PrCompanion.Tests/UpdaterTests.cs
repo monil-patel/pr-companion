@@ -79,4 +79,96 @@ public sealed class UpdaterTests
         Assert.Equal(latestOnly, manager.FetchOnlyLatestRelease);
         Assert.Equal(allowPrereleases, manager.AllowPreReleases);
     }
+
+    [Fact]
+    public void IsTransientWebViewLockMatchesBusyAndSharingViolationHResults()
+    {
+        Assert.True(CompanionApp.IsTransientWebViewLock(new COMException("Resource in use", CompanionApp.HResultResourceInUse)));
+        Assert.True(CompanionApp.IsTransientWebViewLock(new COMException("Sharing violation", CompanionApp.HResultSharingViolation)));
+        Assert.True(CompanionApp.IsTransientWebViewLock(
+            new InvalidOperationException("wrapped", new COMException("Resource in use", CompanionApp.HResultResourceInUse))));
+        Assert.False(CompanionApp.IsTransientWebViewLock(new COMException("Access denied", unchecked((int)0x80070005))));
+        Assert.False(CompanionApp.IsTransientWebViewLock(new InvalidOperationException("other")));
+    }
+
+    [Fact]
+    public async Task RunWithWebViewRetryRecoversAfterTransientResourceInUse()
+    {
+        var attempts = 0;
+        var retriedAttempts = new List<int>();
+        var delays = new[] { TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(1) };
+
+        var result = await CompanionApp.RunWithWebViewRetryAsync(
+            _ =>
+            {
+                attempts++;
+                if (attempts < 3)
+                    throw new COMException("The requested resource is in use.", CompanionApp.HResultResourceInUse);
+                return Task.FromResult("ready");
+            },
+            delays: delays,
+            onRetry: (attempt, _, _) => retriedAttempts.Add(attempt));
+
+        Assert.Equal("ready", result);
+        Assert.Equal(3, attempts);
+        Assert.Equal([1, 2], retriedAttempts);
+    }
+
+    [Fact]
+    public async Task RunWithWebViewRetryDoesNotRetryNonTransientErrorsAndRethrowsAfterExhaustion()
+    {
+        var nonTransientAttempts = 0;
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            CompanionApp.RunWithWebViewRetryAsync<int>(
+                _ =>
+                {
+                    nonTransientAttempts++;
+                    throw new InvalidOperationException("boom");
+                },
+                delays: [TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(1)]));
+        Assert.Equal(1, nonTransientAttempts);
+
+        var transientAttempts = 0;
+        var ex = await Assert.ThrowsAsync<COMException>(() =>
+            CompanionApp.RunWithWebViewRetryAsync<int>(
+                _ =>
+                {
+                    transientAttempts++;
+                    throw new COMException("The requested resource is in use.", CompanionApp.HResultResourceInUse);
+                },
+                delays: [TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(1)]));
+        Assert.Equal(3, transientAttempts);
+        Assert.Equal(CompanionApp.HResultResourceInUse, ex.HResult);
+    }
+
+    [Fact]
+    public async Task RunWithWebViewRetryCancelsDuringBackoff()
+    {
+        using var cts = new CancellationTokenSource();
+        var attempts = 0;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            CompanionApp.RunWithWebViewRetryAsync<int>(
+                _ =>
+                {
+                    attempts++;
+                    throw new COMException("The requested resource is in use.", CompanionApp.HResultResourceInUse);
+                },
+                delays: [TimeSpan.FromSeconds(10)],
+                onRetry: (_, _, _) => cts.Cancel(),
+                cancellationToken: cts.Token));
+
+        Assert.Equal(1, attempts);
+    }
+
+    [Fact]
+    public void RequestExitSignalsMatchingWaitHandleOnly()
+    {
+        var id = $"PrCompanion.Test.{Guid.NewGuid():N}";
+        Assert.False(CompanionApp.RequestExit(id));
+
+        using var exitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, CompanionApp.ExitSignalName(id));
+        Assert.True(CompanionApp.RequestExit(id));
+        Assert.True(exitSignal.WaitOne(TimeSpan.FromSeconds(1)));
+    }
 }
