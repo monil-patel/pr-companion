@@ -153,7 +153,13 @@ internal sealed class TrayContext : ApplicationContext
         showWait = ThreadPool.RegisterWaitForSingleObject(showSignal, (_, _) => sync.Post(_ => { if (!exiting) popup?.ShowPopup(Cursor.Position); }, null), null, -1, false);
         exitWait = ThreadPool.RegisterWaitForSingleObject(exitSignal, (_, _) => sync.Post(_ => ExitThread(), null), null, -1, true);
         _ = StartAsync(showAt);
+        Updater.CheckChanged += OnUpdateCheckChanged;
         _ = Updater.CheckAsync(app, interactive: false);
+    }
+
+    private void OnUpdateCheckChanged(UpdateCheck? check)
+    {
+        if (!exiting) popup?.Post(new { type = "updateAvailable", update = check });
     }
 
     private async Task StartAsync(Point? showAt)
@@ -233,6 +239,7 @@ internal sealed class TrayContext : ApplicationContext
     {
         if (exiting) return;
         exiting = true;
+        Updater.CheckChanged -= OnUpdateCheckChanged;
         startupCts.Cancel();
         startupCts.Dispose();
         refreshTimer.Stop();

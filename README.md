@@ -36,7 +36,7 @@ Press **Ctrl+Alt+P** or select the taskbar button to open PR Companion.
 
 ### Updates
 
-PR Companion checks GitHub Releases for updates when it starts. To check at any time, open **More (...)** → **Settings** → **About and updates** and select **Check for updates**. You can also right-click the tray icon and select **Check for updates...**. Turn on **Get beta updates** to get new versions before they reach everyone.
+PR Companion checks GitHub Releases for updates when it starts. Available updates appear in a compact banner above the footer without a dialog. Select **Update** to open the confirmation dialog before the app downloads the update and restarts. To check at any time, open **More (...)** → **Settings** → **About and updates** and select **Check for updates**. You can also right-click the tray icon and select **Check for updates...**. Turn on **Get beta updates** to get new versions before they reach everyone.
 
 ## Tour
 

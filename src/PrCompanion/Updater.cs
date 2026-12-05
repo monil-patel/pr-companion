@@ -16,6 +16,17 @@ internal static class Updater
     private static UpdatumManager? manager;
     private static string? managerChannel;
     private static bool busy;
+    private static UpdateCheck? lastCheck;
+    internal static event Action<UpdateCheck?>? CheckChanged;
+    internal static UpdateCheck? LastCheck =>
+        lastCheck?.Channel == NormalizeChannel(ChannelSource()) ? lastCheck : null;
+
+    internal static void PublishCheck(UpdateCheck? check)
+    {
+        if (check is not null && check.Channel != NormalizeChannel(ChannelSource())) return;
+        lastCheck = check;
+        CheckChanged?.Invoke(check);
+    }
 
     // Read on every check so a channel change in Settings applies without a restart.
     public static Func<string> ChannelSource { get; set; } = () => Stable;
@@ -90,9 +101,11 @@ internal static class Updater
                 && m.LatestRelease is not null
                 && m.GetCompatibleReleaseAsset(m.LatestRelease) is not null;
             AppLog.Write("updater.query", new { channel = managerChannel, available, tag = m.LatestRelease?.TagName });
-            return available
+            var check = available
                 ? new UpdateCheck(current, managerChannel!, true, m.LatestRelease!.TagName, ReleaseNotes(m), m.LatestRelease.HtmlUrl)
                 : new UpdateCheck(current, managerChannel!, false);
+            PublishCheck(check);
+            return check;
         }
         catch (Exception ex)
         {
@@ -155,6 +168,7 @@ internal static class Updater
             var available = await m.CheckForUpdatesAsync();
             if (!available)
             {
+                PublishCheck(new UpdateCheck(CurrentVersionLabel(app), managerChannel!, false));
                 if (interactive)
                     MessageBox.Show($"You're on the latest version (v{CurrentVersionLabel(app)}).", app.Name);
                 return;
@@ -162,6 +176,7 @@ internal static class Updater
 
             if (m.LatestRelease is null || m.GetCompatibleReleaseAsset(m.LatestRelease) is null)
             {
+                PublishCheck(new UpdateCheck(CurrentVersionLabel(app), managerChannel!, false));
                 if (interactive) MessageBox.Show($"No compatible {app.Name} update is available for this PC.", app.Name);
                 return;
             }
@@ -169,6 +184,9 @@ internal static class Updater
             var tag = m.LatestRelease.TagName ?? "a new version";
             AppLog.Write("updater.available", new { tag, channel = managerChannel });
             var notes = ReleaseNotes(m);
+            PublishCheck(new UpdateCheck(CurrentVersionLabel(app), managerChannel!, true, tag, notes, m.LatestRelease.HtmlUrl));
+            if (!interactive) return;
+
             var prompt = string.IsNullOrWhiteSpace(notes)
                 ? $"{app.Name} {tag} is available.\n\nUpdate and restart now?"
                 : $"{app.Name} {tag} is available.\n\n{notes}\n\nUpdate and restart now?";

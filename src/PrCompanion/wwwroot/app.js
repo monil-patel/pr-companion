@@ -69,6 +69,7 @@ if (host) {
     } else if (m.type === "refresh") refresh(true);
     else if (m.type === "backgroundRefresh") onBackgroundRefresh();
     else if (m.type === "shown") onShown();
+    else if (m.type === "updateAvailable") receiveUpdate(m.update);
   });
 }
 
@@ -1648,6 +1649,41 @@ function buildWatchedGroupChips(account) {
 }
 
 const about = { loaded: false, loading: false, version: "", channel: "stable", isDev: false, status: "idle", update: null, error: "" };
+let confirmingUpdate = false;
+
+function receiveUpdate(update) {
+  about.update = update || null;
+  if (about.status !== "installing") about.status = update?.available ? "available" : "idle";
+  renderUpdateBanner();
+  if (state.view === "accounts") renderAccounts();
+}
+
+function renderUpdateBanner() {
+  const banner = $("update-banner");
+  banner.hidden = !about.update?.available;
+  if (banner.hidden) { banner.replaceChildren(); return; }
+  banner.replaceChildren(
+    h("span", {}, about.update.latest ? `PR Companion ${about.update.latest} is available.` : "A PR Companion update is available."),
+    h("button", {
+      class: "btn", type: "button", disabled: confirmingUpdate || about.status === "checking" || about.status === "installing",
+      onclick: confirmUpdate,
+    }, "Update"),
+  );
+}
+
+async function confirmUpdate() {
+  if (confirmingUpdate) return;
+  confirmingUpdate = true;
+  renderUpdateBanner();
+  try {
+    if (!demo) await request("confirmUpdate");
+  } catch (err) {
+    toast(`Could not open the update dialog: ${err.message}`);
+  } finally {
+    confirmingUpdate = false;
+    renderUpdateBanner();
+  }
+}
 
 async function loadAbout() {
   if (about.loaded || about.loading) return;
@@ -1655,6 +1691,7 @@ async function loadAbout() {
   try {
     const m = demo ? { version: "0.1.1", channel: "stable", isDev: false } : await request("about");
     Object.assign(about, { version: m.version, channel: m.channel, isDev: !!m.isDev, loaded: true });
+    if (m.update) receiveUpdate(m.update);
   } catch (err) {
     about.error = err.message;
   } finally {
@@ -1665,6 +1702,7 @@ async function loadAbout() {
 
 async function checkForUpdates() {
   Object.assign(about, { status: "checking", update: null, error: "" });
+  renderUpdateBanner();
   renderAccounts();
   try {
     const m = demo
@@ -1676,16 +1714,19 @@ async function checkForUpdates() {
     Object.assign(about, { status: "error", error: err.message });
   }
   renderAccounts();
+  renderUpdateBanner();
 }
 
 async function installUpdate() {
   about.status = "installing";
+  renderUpdateBanner();
   renderAccounts();
   try {
     if (!demo) await request("installUpdate");
   } catch (err) {
     Object.assign(about, { status: "error", error: err.message });
     renderAccounts();
+    renderUpdateBanner();
   }
 }
 
@@ -1696,6 +1737,7 @@ async function setUpdateChannel(beta) {
     Object.assign(about, { channel, status: "idle", update: null, error: "" });
   } catch (err) { toast(err.message); }
   renderAccounts();
+  renderUpdateBanner();
 }
 
 function aboutSection() {
@@ -2364,6 +2406,7 @@ if (new URLSearchParams(location.search).has("dev") && $("dev-badge")) $("dev-ba
 if (demo) document.body.classList.toggle("demo-frame", !new URLSearchParams(location.search).has("fill"));
 send({ type: "clientReady", demo });
 render();
+loadAbout();
 refresh(false);
 
 // ---------- demo data (fictional) ----------
