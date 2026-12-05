@@ -144,6 +144,7 @@ const renderContext = vm.createContext({
     tag,
     props: props || {},
     children: children.flat(Infinity).filter((child) => child != null && child !== false),
+    replaceChildren(...next) { this.children = next.flat(Infinity).filter((child) => child != null && child !== false); },
   }),
   icon: (name, cls) => ({ tag: "svg", props: { name, class: cls }, children: [] }),
   status: getStatus,
@@ -153,7 +154,6 @@ const renderContext = vm.createContext({
   prDetailKey: (item) => `${item.key}@${item.updated}`,
   PROVIDER: { github: "GitHub", ado: "Azure DevOps" },
   PROVIDER_ICON: {},
-  numberOf: (item) => `#${item.number}`,
   ago: () => "now",
   shortAgo: () => "now",
   openUrl: (url) => openedUrls.push(url),
@@ -161,7 +161,7 @@ const renderContext = vm.createContext({
   window: { getSelection: () => ({ isCollapsed: true }) },
 });
 vm.runInContext(
-  source.slice(source.indexOf("function prRow("), source.indexOf("function showStatusTooltip(")),
+  source.slice(source.indexOf("const numberOf"), source.indexOf("function showStatusTooltip(")),
   renderContext,
 );
 vm.runInContext(source.slice(source.indexOf("function detail("), source.indexOf("function toggle(")), renderContext);
@@ -186,6 +186,78 @@ function renderedPr(overrides = {}) {
   });
 }
 
+test("places the provider icon before the repository name and renders the PR number link on both tabs", () => {
+  for (const role of ["author", "reviewer"]) {
+    for (const provider of ["github", "ado"]) {
+      const row = renderRow(renderedPr({ role, provider, author: "Priya Shah" }));
+      const sub = nodes(row).find((node) => node.props.class === "sub");
+      const iconIndex = sub.children.findIndex((node) => node.props?.class === `provider-icon ${provider}`);
+      const repoIndex = sub.children.findIndex((node) => node.props?.class === "sub-text");
+      const number = sub.children.find((node) => node.props?.class === "pr-number");
+      assert.ok(iconIndex >= 0);
+      assert.equal(repoIndex, iconIndex + 1);
+      assert.equal(number.tag, "button");
+      assert.equal(number.children[0].children[0], provider === "github" ? "#42" : "!42");
+      assert.equal(nodes(row).filter((node) => node.props.class === "author-avatar").length, role === "reviewer" ? 1 : 0);
+    }
+  }
+});
+
+test("shows author avatars with initials and removes failed images without removing the fallback", () => {
+  const imageUrl = "data:image/png;base64,aGVsbG8=";
+  const row = renderRow(renderedPr({ role: "reviewer", author: "priya-shah", authorAvatarUrl: imageUrl }));
+  const avatar = nodes(row).find((node) => node.props.class === "author-avatar");
+  assert.equal(avatar.children[0].children[0], "PS");
+  const image = avatar.children[1];
+  assert.equal(image.props.src, imageUrl);
+  let removed = false;
+  image.props.onerror({ currentTarget: { remove: () => { removed = true; } } });
+  assert.equal(removed, true);
+  assert.equal(avatar.children[0].children[0], "PS");
+});
+
+test("uses initials for missing avatars and rejects remote or non-raster image sources", () => {
+  for (const authorAvatarUrl of [null, "", "https://example.com/avatar.png", "data:image/svg+xml;base64,abc"]) {
+    const row = renderRow(renderedPr({ role: "reviewer", author: "alex", authorAvatarUrl }));
+    const avatar = nodes(row).find((node) => node.props.class === "author-avatar");
+    assert.equal(avatar.children.length, 1);
+    assert.equal(avatar.children[0].children[0], "AL");
+  }
+  const row = renderRow(renderedPr({ role: "reviewer", author: "" }));
+  assert.ok(!nodes(row).some((node) => node.props.class === "author-avatar"));
+});
+
+test("quiet rows show repository context and keep authors and timestamps in details", () => {
+  const item = renderedPr({
+    role: "reviewer",
+    author: "Priya Shah",
+    reviewers: [
+      { name: "digitarald", vote: "approved" },
+      { name: "copilot-pull-request-reviewer", vote: "commented" },
+    ],
+  });
+  const row = renderRow(item);
+  const metadata = nodes(row).find((node) => node.props.class === "sub-text");
+  assert.equal(metadata.children[0], "acme/app");
+  assert.equal(metadata.props.title, "acme/app");
+  const adoRow = renderRow(renderedPr({ provider: "ado", org: "Project", repo: "deploy-config" }));
+  assert.equal(nodes(adoRow).find((node) => node.props.class === "sub-text").children[0], "deploy-config");
+  assert.ok(row.props.title.includes("Priya Shah"));
+  assert.ok(row.props.title.includes(new Date(item.updated).toLocaleString()));
+  const age = nodes(row).find((node) => node.props.class === "age");
+  assert.ok(age);
+  assert.ok(age.props.title.includes(new Date(item.updated).toLocaleString()));
+  const detail = renderDetail(item);
+  assert.ok(nodes(detail).some((node) => node.children.includes("Priya Shah")));
+  assert.ok(!nodes(detail).some((node) => node.children.includes("acme/app")));
+  assert.ok(!nodes(detail).some((node) => node.children.includes(new Date(item.updated).toLocaleString())));
+  assert.equal(nodes(detail).filter((node) => node.props.class === "vote-icon").length, 2);
+  assert.deepEqual(
+    nodes(detail).filter((node) => node.props.class === "vote-icon").map((node) => node.props.title),
+    ["Approved", "Commented"],
+  );
+});
+
 function groupingView(savedSettings = {}) {
   const store = new Map([["prc.settings", JSON.stringify({ provider: "all", ...savedSettings })]]);
   const list = { replaceChildren: (...children) => { list.children = children; } };
@@ -198,6 +270,7 @@ function groupingView(savedSettings = {}) {
     h: renderContext.h,
     icon: renderContext.icon,
     PROVIDER: renderContext.PROVIDER,
+    PROVIDER_ICON: renderContext.PROVIDER_ICON,
     $: (id) => ({ list, more })[id],
     demo: false,
     showMenu: (items) => { menu.items = items; },
@@ -229,14 +302,75 @@ function groupingView(savedSettings = {}) {
   };
 }
 
+function settingsView() {
+  const view = groupingView();
+  const panel = { replaceChildren: (...children) => { panel.children = children; }, scrollTop: 0 };
+  const pickers = new Map();
+  Object.assign(view.context, {
+    $: () => panel,
+    about: { loaded: true, version: "1.0" },
+    getGroupPicker: (name) => {
+      if (!pickers.has(name)) pickers.set(name, { open: false, query: "", suggestions: [] });
+      return pickers.get(name);
+    },
+    toggleSwitch: (checked, label, onchange) => view.context.h("input", { checked, "aria-label": label, onchange }),
+    hiddenRulesSection: () => [view.context.h("form", { class: "hidden-rule-form" })],
+    aboutSection: () => [view.context.h("div", { class: "about-card" }, "About controls")],
+    buildWatchedGroupChips: () => view.context.h("div", { class: "group-chips" }),
+    loadGroupSuggestions: () => {},
+    providerBadge: () => view.context.h("img", {}),
+    statusPill: () => view.context.h("span", {}),
+    loadAbout: () => {},
+  });
+  vm.runInContext(source.slice(source.indexOf("function renderAccounts("), source.indexOf("// ---------- keyboard cursor ----------")), view.context);
+  vm.runInContext("function render() { renderAccounts(); }", view.context);
+  view.context.accounts = [
+    { id: "github:one", provider: "github", label: "Alex", scope: "github.com", ok: true, enabled: true },
+    { id: "ado:one", provider: "ado", label: "contoso", scope: "dev.azure.com/contoso", ok: true, enabled: true, reviewerGroups: [{ id: "core", name: "Core" }] },
+  ];
+  vm.runInContext("state.data = { accounts, prs: [] }; state.view = 'accounts'; renderAccounts();", view.context);
+  return { ...view, panel, entries: () => panel.children.flatMap(nodes).filter((node) => node.props.class === "settings-entry") };
+}
+
+test("Settings opens a compact index and preserves separate account, group, hidden, and update controls", () => {
+  const view = settingsView();
+  assert.deepEqual(view.entries().map((node) => nodes(node).find((n) => n.props.class === "settings-entry-name").children[0]),
+    ["Accounts", "Review groups", "Hidden pull requests", "About and updates"]);
+  assert.equal(view.panel.children.flatMap(nodes).filter((node) => node.tag === "input" || node.tag === "form").length, 0);
+  view.entries()[0].props.onclick();
+  assert.equal(vm.runInContext("state.settingsPage", view.context), "connections");
+  assert.equal(view.panel.children.flatMap(nodes).filter((node) => node.tag === "input").length, 2);
+  assert.ok(!view.panel.children.flatMap(nodes).some((node) => node.props.class === "org-groups"));
+  vm.runInContext("closeSubView()", view.context);
+  assert.equal(view.entries().length, 4);
+  view.entries()[1].props.onclick();
+  assert.ok(view.panel.children.flatMap(nodes).some((node) => node.props.class === "org-groups"));
+  assert.equal(view.panel.children.flatMap(nodes).filter((node) => node.tag === "input").length, 0);
+  vm.runInContext("closeSubView()", view.context);
+  view.entries()[2].props.onclick();
+  assert.ok(view.panel.children.flatMap(nodes).some((node) => node.props.class === "hidden-rule-form"));
+  vm.runInContext("closeSubView()", view.context);
+  view.entries()[3].props.onclick();
+  assert.ok(view.panel.children.flatMap(nodes).some((node) => node.props.class === "about-card"));
+  vm.runInContext("closeSubView(); closeSubView()", view.context);
+  assert.equal(vm.runInContext("state.view", view.context), "list");
+});
+
 test("keeps status groups and recently updated order by default", () => {
   const view = groupingView();
   view.render([
     renderedPr({ key: "old-alpha", repo: "alpha", updated: "2026-01-01T00:00:00Z" }),
     renderedPr({ key: "new-zebra", repo: "zebra", updated: "2026-01-03T00:00:00Z" }),
+    renderedPr({ key: "failing", repo: "beta", conflicts: true, updated: "2026-01-04T00:00:00Z" }),
+    renderedPr({ key: "waiting", repo: "gamma", review: "none", mergeReady: false, updated: "2026-01-02T00:00:00Z" }),
+    renderedPr({ key: "draft", repo: "delta", draft: true, updated: "2026-01-05T00:00:00Z" }),
   ]);
-  assert.deepEqual(view.rows(), ["new-zebra", "old-alpha"]);
-  assert.ok(nodes(view.groups()[0]).some((node) => node.children.includes("Ready to merge")));
+  assert.deepEqual(view.rows(), ["new-zebra", "old-alpha", "failing", "waiting", "draft"]);
+  assert.deepEqual(view.groups().map((group) => group.children[1].children[0].children[0]), [
+    "Ready to merge",
+    "Open",
+    "Drafts",
+  ]);
 });
 
 test("replaces status groups with repository groups on both tabs", () => {
@@ -354,30 +488,19 @@ test("review dropdowns distinguish accounts and providers and preserve state acr
   assert.deepEqual(view.rows(), ["ado"]);
 });
 
-test("review row tags omit the group namespace but preserve the full name on hover", () => {
+test("review rows omit pills and expose full group names and approval through the status icon", () => {
   const name = "[TEAM FOUNDATION]\\ES Developer Productivity";
-  const row = renderRow(renderedPr({ role: "reviewer", reviewAssignment: "group", requestedGroups: [name, "Core"] }));
-  const tag = nodes(row).find((node) => node.props.class === "via-tag");
-  assert.equal(tag.children[0], "via ES Developer Productivity +1");
-  assert.ok(tag.props.title.includes(name));
-});
-
-test("group dropdowns omit redundant via pills but keep teammate approval visible", () => {
-  const item = renderedPr({ role: "reviewer", reviewAssignment: "group", requestedGroups: ["Core"] });
-  assert.ok(!nodes(renderRow(item, true)).some((node) => node.props.class?.includes("via-tag")));
-  const approved = renderRow({ ...item, groupApproved: true }, true);
-  assert.ok(nodes(approved).some((node) => node.children.includes("Approved by teammate")));
-  assert.ok(!nodes(approved).some((node) => node.children.includes("via Core")));
-  assert.ok(nodes(renderRow(item)).some((node) => node.children.includes("via Core")));
-  const view = groupingView();
-  const contexts = [];
-  view.context.prRow = (pr, grouped) => { contexts.push(grouped); return pr.key; };
-  view.render([item], "review");
-  view.groups()[0].props.onclick();
-  assert.deepEqual(contexts, [true]);
-  contexts.length = 0;
-  view.openMenu().find((entry) => entry.label === "Repository").run();
-  assert.deepEqual(contexts, [false]);
+  for (const groupApproved of [false, true]) {
+    const row = renderRow(renderedPr({
+      role: "reviewer", reviewAssignment: "group", requestedGroups: [name, "Core"], groupApproved,
+    }));
+    assert.ok(!nodes(row).some((node) => /via-tag|pr-via/.test(node.props.class || "")));
+    const statusIcon = nodes(row).find((node) => node.props.class === "status-icon");
+    assert.ok(statusIcon.props["aria-label"].includes(`${name}, Core`));
+    assert.equal(statusIcon.props["aria-label"].includes("Already approved by a teammate"), groupApproved);
+    assert.equal(typeof statusIcon.props.onmouseenter, "function");
+    assert.equal(typeof statusIcon.props.onfocus, "function");
+  }
 });
 
 test("author rules match exact names within a provider and account on both tabs", () => {
@@ -450,12 +573,11 @@ test("the settings section adds and removes an author rule", () => {
   vm.runInContext(source.slice(source.indexOf("function hiddenRulesSection("), source.indexOf("function renderAccounts(")), view.context);
   const section = () => vm.runInContext("hiddenRulesSection()", view.context);
   let elements = nodes({ props: {}, children: section() });
-  const form = elements.find((node) => node.tag === "form");
-  const select = elements.find((node) => node.props["aria-label"] === "Choose an author to hide");
-  select.value = "0";
-  select.props.onchange({ target: select });
-  assert.equal(elements.find((node) => node.props.type === "submit").disabled, false);
-  form.props.onsubmit({ preventDefault() {} });
+  const input = elements.find((node) => node.props["aria-label"] === "Choose an author to hide");
+  input.props.onfocus();
+  const panel = elements.find((node) => node.props.role === "listbox");
+  const option = nodes(panel).find((node) => node.props.role === "option");
+  option.props.onclick();
   assert.equal(JSON.parse(view.store.get("prc.settings")).hiddenRules[0].value, "bot");
   elements = nodes({ props: {}, children: section() });
   elements.find((node) => node.props["aria-label"] === "Show pull requests from bot").props.onclick();
@@ -501,7 +623,7 @@ test("toggles details on row click and opens the PR from the open button", () =>
   row.props.onclick({ target: { closest: (sel) => (sel.includes(".detail") ? { className: "detail" } : null) } });
   assert.equal(toggledKeys.length, 1);
 
-  const openBtn = nodes(row).find((node) => node.tag === "button" && node.props.class === "open-btn");
+  const openBtn = nodes(row).find((node) => node.tag === "button" && node.props.class === "pr-number");
   assert.ok(openBtn);
   let stopped = false;
   openBtn.props.onclick({ stopPropagation: () => { stopped = true; } });
@@ -816,7 +938,8 @@ test("handles rollup-only check status and lazy detail loading placeholders", ()
       checks: { state: "failure", total: 0, passed: 0, failed: 0, items: [] },
     }),
   );
-  assert.equal(failedRollup.sev, "bad");
+  assert.equal(failedRollup.sev, "warn");
+  assert.equal(failedRollup.icon, "pending");
   assert.ok(failedRollup.parts.includes("Checks failed"));
   assert.ok(!failedRollup.parts.some((p) => p.includes("0 of 0")));
 

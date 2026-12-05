@@ -115,8 +115,12 @@ const ICONS = {
   copy: "M8 2a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h6a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8ZM7 4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4ZM4 6a2 2 0 0 1 1-1.73V14.5A2.5 2.5 0 0 0 7.5 17h6.23A2 2 0 0 1 12 18H7.5A3.5 3.5 0 0 1 4 14.5V6Z",
   back: "M9.35 4.15a.5.5 0 0 1 0 .7L4.71 9.5H16.5a.5.5 0 0 1 0 1H4.71l4.64 4.65a.5.5 0 0 1-.7.7l-5.5-5.5a.5.5 0 0 1 0-.7l5.5-5.5a.5.5 0 0 1 .7 0Z",
   close: "M5.28 4.22a.75.75 0 0 0-1.06 1.06L8.94 10l-4.72 4.72a.75.75 0 1 0 1.06 1.06L10 11.06l4.72 4.72a.75.75 0 1 0 1.06-1.06L11.06 10l4.72-4.72a.75.75 0 0 0-1.06-1.06L10 8.94 5.28 4.22Z",
+  search: "M8.5 3a5.5 5.5 0 0 1 4.38 8.83l4.15 4.15a.75.75 0 0 1-1.06 1.06l-4.15-4.15A5.5 5.5 0 1 1 8.5 3Zm0 1.5a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z",
   chevron: "M5.22 7.22a.75.75 0 0 1 1.06 0L10 10.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 8.28a.75.75 0 0 1 0-1.06Z",
   pr: "M5.5 3a2 2 0 1 0 .5 3.94v6.12a2 2 0 1 0 1 0V6.94A2 2 0 0 0 5.5 3Zm0 1a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm0 10a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm7-9.5H10a.5.5 0 0 0 0 1h2.5A1.5 1.5 0 0 1 14 7v6.06a2 2 0 1 0 1 0V7a2.5 2.5 0 0 0-2.5-2.5ZM14.5 14a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z",
+  branch: "M6 3a2 2 0 1 0 .5 3.94v6.12a2 2 0 1 0 1 0V11.5h2A3.5 3.5 0 0 0 13 8V6.94a2 2 0 1 0-1 0V8a2.5 2.5 0 0 1-2.5 2.5h-2V6.94A2 2 0 0 0 6 3Zm0 1a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm0 10a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm6.5-10a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z",
+  people: "M8 5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5ZM6.5 7.5a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0ZM13.5 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm-1 2a1 1 0 1 1 2 0 1 1 0 0 1-2 0ZM3 14.5A2.5 2.5 0 0 1 5.5 12h5a2.5 2.5 0 0 1 2.5 2.5v.5a.5.5 0 0 1-1 0v-.5A1.5 1.5 0 0 0 10.5 13h-5A1.5 1.5 0 0 0 4 14.5v.5a.5.5 0 0 1-1 0v-.5Zm11-2a2 2 0 0 1 2 2v.5a.5.5 0 0 1-1 0v-.5a1 1 0 0 0-1-1h-.5a.5.5 0 0 1 0-1h.5Z",
+  comment: "M4.5 4A2.5 2.5 0 0 0 2 6.5v6A2.5 2.5 0 0 0 4.5 15h1.5v2.25a.5.5 0 0 0 .82.38L9.97 15h5.53A2.5 2.5 0 0 0 18 12.5v-6A2.5 2.5 0 0 0 15.5 4h-11ZM3 6.5A1.5 1.5 0 0 1 4.5 5h11A1.5 1.5 0 0 1 17 6.5v6a1.5 1.5 0 0 1-1.5 1.5H9.8a.5.5 0 0 0-.32.12L7 16.18V14.5a.5.5 0 0 0-.5-.5h-2A1.5 1.5 0 0 1 3 12.5v-6Z",
 };
 function icon(name, cls) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -133,11 +137,10 @@ const PROVIDER = { github: "GitHub", ado: "Azure DevOps" };
 const PROVIDER_ICON = { github: "icons/github.svg", ado: "icons/azure-devops.svg" };
 
 // ---------- classification ----------
-// Unknown check or policy state never counts as passing; the PR stays in "Waiting".
+// Unknown check or policy state never counts as passing; the PR stays in "Open".
 const MINE_BUCKETS = [
-  { id: "action", title: "Needs your action" },
   { id: "ready", title: "Ready to merge" },
-  { id: "waiting", title: "Waiting on others" },
+  { id: "open", title: "Open" },
   { id: "draft", title: "Drafts" },
 ];
 const REVIEW_BUCKETS = [
@@ -151,9 +154,9 @@ function needsAction(pr) {
 }
 function bucketOf(pr) {
   if (pr.draft) return "draft";
-  if (needsAction(pr)) return "action";
+  if (needsAction(pr)) return "open";
   const policiesOk = !pr.policies || pr.policies.every((p) => p.state === "success");
-  return pr.mergeReady && pr.review === "approved" && pr.checks.state === "success" && policiesOk ? "ready" : "waiting";
+  return pr.mergeReady && pr.review === "approved" && pr.checks.state === "success" && policiesOk ? "ready" : "open";
 }
 function reviewBucketOf(pr) {
   if (pr.draft) return "draft";
@@ -194,7 +197,7 @@ function isPrHidden(pr, rules) {
   return (rules || []).some((rule) => hiddenRuleKey(hiddenRuleFor(pr, rule.type)) === hiddenRuleKey(rule));
 }
 function badgeCount(prs) {
-  return prs.filter((pr) => pr.role === "author" ? bucketOf(pr) === "action"
+  return prs.filter((pr) => pr.role === "author" ? !pr.draft && needsAction(pr)
     : pr.role === "reviewer" && !pr.draft && !pr.myVote && pr.reviewAssignment !== "group").length;
 }
 
@@ -231,7 +234,7 @@ function status(pr) {
     if (failedPolicies.length) add(`${n(failedPolicies.length, "policy", "policies")} failed`, failedPolicies);
     if (pendingPolicies.length) add(`${n(pendingPolicies.length, "policy", "policies")} pending`, pendingPolicies);
     if (pr.draft && pr.myVote) add("Draft");
-    const bad = pr.myVote === "changes" || pr.conflicts || c.state === "failure" || failedPolicies.length > 0;
+    const bad = pr.myVote === "changes" || pr.conflicts;
     const good = !bad && (pr.myVote === "approved" || pr.myVote === "suggestions" || pr.groupApproved);
     return { sev: bad ? "bad" : good ? "good" : "warn", icon: bad ? "x" : good ? "check" : "pending", parts, entries };
   }
@@ -340,6 +343,7 @@ const state = {
   data: null, loadedAt: 0, loading: false, query: "", expanded: null, cursor: -1,
   view: initialView, prevView: "list", setupStep: initialStep, searchOpen: false, panelIndex: -1,
   tab: initialTab,
+  settingsPage: null,
   collapsedBuckets: { "review:reviewed": true, "review:draft": true },
   nudgeDismissed: localStorage.getItem("prc.adoGroupNudgeDismissed") === "1",
   recheckAuth: false,
@@ -378,6 +382,7 @@ function setTab(tab) {
 }
 
 function openView(view, step) {
+  if (view === "accounts") state.settingsPage = null;
   if (state.view !== view && (view === "help" || view === "accounts" || view === "setup" || view === "welcome")) state.prevView = state.view;
   if (step) state.setupStep = step;
   else if (view === "setup") state.setupStep = "github";
@@ -386,6 +391,11 @@ function openView(view, step) {
 }
 
 function closeSubView() {
+  if (state.view === "accounts" && state.settingsPage) {
+    state.settingsPage = null;
+    renderAccounts();
+    return;
+  }
   state.view = state.prevView && state.prevView !== state.view ? state.prevView : "list";
   render();
 }
@@ -466,6 +476,7 @@ function render() {
   const view = activeView();
   const inWizard = view === "welcome" || view === "setup";
   $("page-title").textContent = TITLES[view] || "PR Companion";
+  document.querySelector(".top").hidden = view === "accounts";
   $("help-btn").setAttribute("aria-pressed", String(view === "help"));
   $("refresh").hidden = inWizard;
   $("list").hidden = view !== "list";
@@ -473,7 +484,7 @@ function render() {
   $("setup").hidden = view !== "setup";
   $("accounts").hidden = view !== "accounts";
   $("help").hidden = view !== "help";
-  document.querySelector(".foot").hidden = inWizard;
+  document.querySelector(".foot").hidden = inWizard || view === "accounts";
   for (const el of document.querySelectorAll(".filters")) el.hidden = view !== "list";
   renderTabs(view);
   if (view !== "list") closeSearchPanel();
@@ -700,6 +711,8 @@ function openAdoGroupPicker(orgName) {
   const picker = getGroupPicker(orgName);
   picker.open = true;
   openView("accounts");
+  state.settingsPage = "groups";
+  renderAccounts();
   loadGroupSuggestions(orgName);
 }
 
@@ -810,10 +823,11 @@ function renderList() {
       }, icon("chevron", "group-chevron"),
       h("span", { class: "group-label" },
         h("span", { class: "group-name" }, g.title),
-        g.context ? h("span", { class: "group-context" }, g.context) : null,
+        g.context && groups.some((other) => other.id !== g.id && other.title === g.title)
+          ? h("span", { class: "group-context" }, g.context) : null,
       ), h("span", { class: "gc" }, String(g.items.length))),
     );
-    if (!collapsed) children.push(...g.items.map((pr) => prRow(pr, g.id.startsWith("team:"))));
+    if (!collapsed) children.push(...g.items.map(prRow));
   }
   if (reviewNudge) children.push(reviewNudge);
   if (hiddenNotice) children.push(hiddenNotice);
@@ -828,38 +842,38 @@ function renderList() {
 
 const numberOf = (pr) => `${pr.provider === "github" ? "#" : "!"}${pr.number}`;
 
-function prRow(pr, inReviewGroup = false) {
+function personAvatar(name, imageUrl) {
+  const trimmed = (name || "").trim();
+  const initials = trimmed.split(/[\s._-]+/u).filter(Boolean).map((part) => Array.from(part)[0]);
+  const fallback = h("span", { class: "author-initials" },
+    (initials.length > 1 ? initials[0] + initials[initials.length - 1] : Array.from(trimmed).slice(0, 2).join("")).toUpperCase());
+  let image = null;
+  if (/^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(imageUrl || "")) {
+    image = h("img", {
+      src: imageUrl, alt: "",
+      onerror: (e) => { e.currentTarget.remove(); },
+    });
+  }
+  return h("span", { class: "author-avatar", title: name, "aria-hidden": "true" }, fallback, image);
+}
+
+const authorAvatar = (pr) => personAvatar(pr.author, pr.authorAvatarUrl);
+
+function prRow(pr) {
   const open = state.expanded === pr.key;
   const st = status(pr);
   const glyphName = st.icon || (st.sev === "bad" ? "x" : st.sev === "good" ? "check" : "warn");
   const isReview = pr.role === "reviewer";
-  const subLabel = isReview && pr.author
-    ? `${pr.author} · ${pr.org}/${pr.repo} · ${numberOf(pr)}`
-    : `${pr.org}/${pr.repo} · ${numberOf(pr)}`;
-  const viaGroup = isReview && pr.reviewAssignment === "group" && pr.requestedGroups?.length
-    ? compactGroupName(pr.requestedGroups[0]) + (pr.requestedGroups.length > 1 ? ` +${pr.requestedGroups.length - 1}` : "")
-    : null;
-  const viaTag = inReviewGroup
-    ? pr.groupApproved && !pr.myVote
-      ? h("div", { class: "pr-via" }, h("span", { class: "via-tag good" }, "Approved by teammate"))
-      : null
-    : viaGroup
-    ? h("div", { class: "pr-via" },
-        h("span", {
-          class: `via-tag${pr.groupApproved && !pr.myVote ? " good" : ""}`,
-          title: `Requested via ${pr.requestedGroups.join(", ")}${pr.groupApproved && !pr.myVote ? " · Approved by teammate" : ""}`,
-        }, pr.groupApproved && !pr.myVote ? `via ${viaGroup} · ✓` : `via ${viaGroup}`),
-      )
-    : null;
   return h(
     "div",
     {
       class: `pr${open ? " open" : ""}`,
       role: "listitem",
+      "aria-label": `${pr.title}. ${pr.author || ""}. ${pr.org}/${pr.repo}. ${numberOf(pr)}.`,
       tabindex: "0",
       "aria-expanded": String(open),
       "data-key": pr.key,
-      title: `${PROVIDER[pr.provider]} · ${pr.account}`,
+      title: `${pr.title}\n${pr.author || ""} · ${pr.org}/${pr.repo}\n${PROVIDER[pr.provider]} · ${pr.account}\n${pr.dateLabel || "Updated"} ${new Date(pr.updated).toLocaleString()}`,
       onclick: (e) => { if (!e.target.closest("button, .detail") && window.getSelection()?.isCollapsed !== false) toggle(pr.key); },
       oncontextmenu: (e) => { e.preventDefault(); e.currentTarget.focus({ preventScroll: true }); prMenu(pr, e.clientX, e.clientY); },
     },
@@ -886,25 +900,21 @@ function prRow(pr, inReviewGroup = false) {
       h(
         "div",
         { class: "sub" },
+        isReview && pr.author ? authorAvatar(pr) : null,
         h("img", { class: `provider-icon ${pr.provider}`, src: PROVIDER_ICON[pr.provider], alt: PROVIDER[pr.provider], title: PROVIDER[pr.provider] }),
-        h("span", { class: "sub-text" }, subLabel),
-      ),
-      viaTag,
-    ),
-    h(
-      "div",
-      { class: "row-end" },
-      h("div", { class: "age", title: `${pr.dateLabel || "Updated"} ${new Date(pr.updated).toLocaleString()}` }, shortAgo(pr.updated)),
-      h(
-        "button",
-        {
-          type: "button",
-          class: "open-btn",
-          title: "Open in browser (Enter)",
-          "aria-label": `Open ${pr.title} in browser`,
-          onclick: (e) => { e.stopPropagation(); openUrl(pr.url); },
-        },
-        icon("open"),
+        h("span", { class: "sub-text", title: `${pr.org}/${pr.repo}` }, pr.provider === "github" ? `${pr.org}/${pr.repo}` : pr.repo),
+        h(
+          "button",
+          {
+            type: "button",
+            class: "pr-number",
+            title: "Open in browser (Enter)",
+            "aria-label": `Open ${pr.title} in browser`,
+            onclick: (e) => { e.stopPropagation(); openUrl(pr.url); },
+          },
+          h("span", { class: "pr-id" }, numberOf(pr)),
+        ),
+        h("span", { class: "age", title: `${pr.dateLabel || "Updated"} ${new Date(pr.updated).toLocaleString()}` }, shortAgo(pr.updated)),
       ),
     ),
     open ? detail(pr) : null,
@@ -1001,7 +1011,7 @@ function renderStatusTooltip(target, pr) {
         e.details.length ? h("ul", { class: "status-tooltip-details" }, e.details.map((d) => h("li", {}, d))) : null,
       ),
     ),
-    detailNote,
+    ...(detailNote ? [detailNote] : []),
   );
   tip.hidden = false;
   const app = $("app").getBoundingClientRect(), anchor = target.getBoundingClientRect(), b = tip.getBoundingClientRect();
@@ -1016,7 +1026,13 @@ $("status-tooltip").addEventListener("mouseleave", (e) => {
 $("list").addEventListener("scroll", hideStatusTooltip);
 
 function detail(pr) {
-  const voteText = { approved: "Approved", changes: "Requested changes", suggestions: "Approved with suggestions", waiting: "Waiting for author", commented: "Commented" };
+  const voteMeta = {
+    approved: ["check", "good", "Approved"],
+    changes: ["x", "bad", "Requested changes"],
+    suggestions: ["check", "good", "Approved with suggestions"],
+    waiting: ["pending", "warn", "Waiting for author"],
+    commented: ["comment", "muted", "Commented"],
+  };
   const stateIcon = { success: ["check", "good"], failure: ["x", "bad"], pending: ["pending", "warn"], unknown: ["unknown", "warn"] };
   const line = (ic, cls, name, val) =>
     h("div", { class: "line" }, ic ? icon(ic, `glyph ${cls}`) : null, h("span", { class: "name", title: name }, name), val ? h("span", { class: "val" }, val) : null);
@@ -1024,9 +1040,22 @@ function detail(pr) {
     if (!items.length) return line("unknown", "warn", "No status reported");
     const passed = items.filter((i) => i.state === "success").length;
     return [
-      ...items.filter((i) => i.state !== "success").map((i) => line(...stateIcon[i.state], i.name, i.note || i.duration)),
+      ...items.filter((i) => i.state !== "success").map((i) => line(...stateIcon[i.state], i.name, i.duration)),
       passed ? line("check", "good", `${passed} passed`) : null,
     ];
+  };
+  const metaRow = (leading, content) => h("div", { class: "detail-row" }, leading, content);
+  const section = (title, ...body) => h("div", { class: "detail-section" }, h("div", { class: "detail-heading" }, title), ...body);
+  const reviewerRow = (r) => {
+    const [ic, cls, label] = (r.vote && voteMeta[r.vote]) || ["pending", "muted", "Pending"];
+    return h(
+      "div",
+      { class: "line reviewer-line" },
+      personAvatar(r.name),
+      h("span", { class: "name", title: r.name }, r.name),
+      r.required ? h("span", { class: "reviewer-req" }, "Required") : null,
+      h("span", { class: "vote-icon", title: label, "aria-label": label }, icon(ic, `glyph ${cls}`)),
+    );
   };
   const isReview = pr.role === "reviewer";
   const requestedText = pr.reviewAssignment === "group" && pr.requestedGroups?.length
@@ -1035,9 +1064,9 @@ function detail(pr) {
   const detailsPending = pr.detailsLoaded === false;
   const detailErr = detailsPending ? prDetailsErrors.get(prDetailKey(pr)) : null;
   const detailPlaceholder = detailsPending
-    ? [
-        h("dt", {}, pr.provider === "github" ? "Checks" : "Policies"),
-        h("dd", {}, detailErr
+    ? section(
+        pr.provider === "github" ? "Checks" : "Policies",
+        detailErr
           ? h("div", { class: "line detail-loading" },
               icon("warn", "glyph warn"),
               h("span", { class: "name", title: detailErr }, "Couldn't load details"),
@@ -1046,26 +1075,27 @@ function detail(pr) {
           : h("div", { class: "line detail-loading" },
               icon("pending", "glyph warn"),
               h("span", { class: "name" }, pr.provider === "github" ? "Loading checks…" : "Loading policies & builds…"),
-            )),
-      ]
+            ),
+      )
     : null;
   const showChecks = !detailsPending && !(isReview && pr.provider === "ado" && !(pr.checks?.items?.length));
   return h(
     "div",
     { class: "detail" },
     h(
-      "dl",
-      { class: "kv" },
-      isReview && pr.author ? [h("dt", {}, "Author"), h("dd", {}, line(null, "", pr.author))] : null,
-      isReview ? [h("dt", {}, "Requested"), h("dd", {}, line(null, "", requestedText))] : null,
-      h("dt", {}, "Branch"),
-      h("dd", {}, h("code", { title: `${pr.head} → ${pr.base}` }, `${pr.head} → ${pr.base}`)),
-      h("dt", {}, "Reviewers"),
-      h("dd", {}, pr.reviewers.length ? pr.reviewers.map((r) => line(null, "", r.name + (r.required ? " (required)" : ""), r.vote ? voteText[r.vote] : "Pending")) : line(null, "", "None")),
-      detailPlaceholder,
-      !detailsPending && pr.policies ? [h("dt", {}, "Policies"), h("dd", {}, resultLines(pr.policies))] : null,
-      showChecks ? [h("dt", {}, pr.provider === "github" ? "Checks" : "Builds"), h("dd", {}, resultLines(pr.checks.items || []))] : null,
+      "div",
+      { class: "detail-meta" },
+      isReview && pr.author ? metaRow(authorAvatar(pr), h("span", { class: "name", title: pr.author }, pr.author)) : null,
+      isReview ? metaRow(icon("people", "detail-icon"), h("span", { class: "name", title: requestedText }, requestedText)) : null,
+      metaRow(icon("branch", "detail-icon"), h("code", { class: "detail-branch", title: `${pr.head} → ${pr.base}` }, `${pr.head} → ${pr.base}`)),
     ),
+    section(
+      "Reviewers",
+      ...(pr.reviewers.length ? pr.reviewers.map(reviewerRow) : [h("div", { class: "line detail-empty" }, h("span", { class: "name" }, "None"))]),
+    ),
+    detailPlaceholder,
+    !detailsPending && pr.policies ? section("Policies", ...[resultLines(pr.policies)].flat()) : null,
+    showChecks ? section(pr.provider === "github" ? "Checks" : "Builds", ...[resultLines(pr.checks.items || [])].flat()) : null,
   );
 }
 
@@ -1681,7 +1711,6 @@ function aboutSection() {
   }[about.status];
   const busy = about.status === "checking" || about.status === "installing";
   return [
-    h("div", { class: "setup-head", style: { "margin-top": "20px" } }, h("h3", {}, "About")),
     h(
       "div",
       { class: "card about-card" },
@@ -1715,46 +1744,155 @@ function hiddenRulesSection() {
     if (!rules.some((item) => hiddenRuleKey(item) === key)) options.set(key, rule);
   }
   const choices = [...options.values()].sort((a, b) => a.label.localeCompare(b.label));
-  const scope = (rule) => `${PROVIDER[rule.provider]}${rule.type === "author" ? ` · ${rule.account}` : ` · ${rule.value}`}`;
-  const hide = h("button", { class: "btn", type: "submit", disabled: true }, "Hide");
-  const select = h("select", {
-    required: true,
+  const shortHost = (value) => {
+    try {
+      const url = new URL(value);
+      const parts = url.pathname.split("/").filter(Boolean);
+      return url.hostname === "dev.azure.com" && parts[0] ? `${url.hostname}/${parts[0]}` : url.hostname;
+    } catch { return value; }
+  };
+  const detail = (rule) => rule.type === "author" ? rule.account : shortHost(rule.value);
+  const scope = (rule) => `${PROVIDER[rule.provider]} · ${detail(rule)}`;
+  const fullScope = (rule) => `${PROVIDER[rule.provider]}${rule.type === "author" ? ` · ${rule.account}` : ` · ${rule.value}`}`;
+
+  let query = "";
+  let open = false;
+  let activeIndex = -1;
+  let matches = choices;
+
+  const panel = h("div", { class: "search-panel hidden-picker-panel", role: "listbox", "aria-label": `Available ${type === "author" ? "authors" : "repositories"}`, hidden: true });
+  const clearBtn = h("button", {
+    class: "search-clear",
+    type: "button",
+    title: "Clear",
+    "aria-label": "Clear",
+    hidden: true,
+    onmousedown: (e) => e.preventDefault(),
+    onclick: () => {
+      query = "";
+      input.value = "";
+      updatePicker();
+      input.focus();
+    },
+  }, icon("close"));
+  const input = h("input", {
+    type: "search",
+    placeholder: choices.length ? `Search ${type === "author" ? "authors" : "repositories"} to hide` : "No available choices",
     "aria-label": `Choose ${type === "author" ? "an author" : "a repository"} to hide`,
-    onchange: (e) => { hide.disabled = !e.target.value; },
-  },
-  h("option", { value: "", selected: true, disabled: true }, choices.length ? `Choose ${type === "author" ? "an author" : "a repository"}` : "No available choices"),
-  ...choices.map((rule, index) => h("option", { value: String(index) }, `${rule.label} (${scope(rule)})`)));
+    autocomplete: "off",
+    disabled: !choices.length,
+    onfocus: () => { if (choices.length) { open = true; updatePicker(); } },
+    onblur: () => { open = false; activeIndex = -1; panel.hidden = true; },
+    oninput: (e) => { query = e.target.value; open = true; activeIndex = -1; updatePicker(); },
+    onkeydown: (e) => {
+      if (e.key === "Escape") {
+        if (open || query) { e.preventDefault(); e.stopPropagation(); open = false; activeIndex = -1; panel.hidden = true; }
+        return;
+      }
+      if (!open || !matches.length) return;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        activeIndex = (activeIndex + (e.key === "ArrowUp" ? -1 : 1) + matches.length) % matches.length;
+        updatePicker();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        const picked = matches[activeIndex >= 0 ? activeIndex : 0];
+        if (picked) addHiddenRule(picked);
+      }
+    },
+  });
+  const searchBox = h("div", { class: "search" }, input, clearBtn, icon("search", "search-icon"));
+
+  function updatePicker() {
+    const q = query.trim().toLowerCase();
+    searchBox.classList?.toggle("has-query", !!query);
+    clearBtn.hidden = !query;
+    matches = q ? choices.filter((r) => r.label.toLowerCase().includes(q) || detail(r).toLowerCase().includes(q)) : choices;
+    if (activeIndex >= matches.length) activeIndex = matches.length - 1;
+    panel.hidden = !open || !choices.length;
+    if (panel.hidden) return;
+    panel.replaceChildren(
+      matches.length
+        ? h("div", { class: "repo-list" }, ...matches.map((rule, index) => h("button", {
+            type: "button",
+            role: "option",
+            class: `repo-option${index === activeIndex ? " active" : ""}`,
+            title: `${rule.label} (${fullScope(rule)})`,
+            onmousedown: (e) => e.preventDefault(),
+            onclick: () => addHiddenRule(rule),
+          },
+            h("img", { class: `provider-icon ${rule.provider}`, src: PROVIDER_ICON[rule.provider], alt: "", "aria-hidden": "true" }),
+            h("span", { class: "repo-option-text" },
+              h("span", { class: "repo-option-name" }, rule.label),
+              h("span", { class: "repo-option-org" }, detail(rule)),
+            ),
+          )))
+        : h("div", { class: "group-picker-status" }, `No matching ${type === "author" ? "authors" : "repositories"}.`),
+    );
+  }
+
   return [
-    h("div", { class: "setup-head", style: { "margin-top": "20px" } }, h("h3", {}, "Hidden pull requests")),
     h("p", { class: "hint" }, "Hide authors or repositories from both tabs and badge counts. Rules stay on this device."),
     h("p", { class: "hint" }, "Author rules match the displayed name within an account. Repository rules match the exact repository URL."),
     ...rules.map((rule) => h("div", { class: "card hidden-rule" },
       h("div", { class: "text" },
         h("div", { class: "hidden-rule-name", title: rule.label }, `${rule.type === "author" ? "Author" : "Repository"}: ${rule.label}`),
-        h("div", { class: "desc", title: scope(rule) }, scope(rule)),
+        h("div", { class: "desc", title: fullScope(rule) }, scope(rule)),
       ),
       h("button", { class: "link", type: "button", "aria-label": `Show pull requests from ${rule.label}`, onclick: () => removeHiddenRule(rule) }, "Show"),
     )),
     !rules.length ? h("p", { class: "hint" }, "No hidden authors or repositories.") : null,
-    h("form", { class: "hidden-rule-form", onsubmit: (e) => {
-      e.preventDefault();
-      addHiddenRule(choices[Number(select.value)]);
-    } },
-      h("label", {}, "Hide by", h("select", { "aria-label": "Hide by", onchange: (e) => {
-        state.hiddenRuleType = e.target.value;
-        renderAccounts();
-      } },
-        h("option", { value: "author", selected: type === "author" }, "Author"),
-        h("option", { value: "repository", selected: type === "repository" }, "Repository"),
-      )),
-      select,
-      hide,
+    h("div", { class: "hidden-rule-form" },
+      h("div", { class: "provider-pills hidden-type-pills", role: "group", "aria-label": "Hide by" },
+        ...[["author", "Author"], ["repository", "Repository"]].map(([value, label]) =>
+          h("button", {
+            type: "button",
+            class: `provider-pill${type === value ? " active" : ""}`,
+            "aria-pressed": String(type === value),
+            onclick: () => { if (type !== value) { state.hiddenRuleType = value; renderAccounts(); } },
+          }, label),
+        ),
+      ),
+      h("div", { class: "hidden-picker" }, searchBox, panel),
     ),
   ].filter(Boolean);
 }
 
 function renderAccounts() {
   const accts = state.data?.accounts || [];
+  const pages = { connections: "Accounts", groups: "Review groups", hidden: "Hidden pull requests", about: "About and updates" };
+  const page = state.settingsPage;
+  const header = [
+    h("div", { class: "settings-heading" },
+      h("button", { class: "icon-btn", title: "Back", "aria-label": "Back", onclick: closeSubView }, icon("back")),
+      h("h2", {}, pages[page] || "Settings")),
+  ];
+  if (!page) {
+    const connected = accts.filter((a) => a.ok).length;
+    const watched = accts.reduce((count, a) => count + (a.reviewerGroups?.length || 0), 0);
+    const hidden = settings.hiddenRules?.length || 0;
+    const summaries = {
+      connections: `${connected} connected${accts.some((a) => !a.ok) ? " · Sign-in needs attention" : ""}`,
+      groups: `${watched} watched`,
+      hidden: hidden ? `${hidden} ${hidden === 1 ? "rule" : "rules"}` : "No rules",
+      about: about.loaded ? `Version ${about.version}` : "Version and update preferences",
+    };
+    $("accounts").replaceChildren(...header,
+      h("div", { class: "settings-index" }, Object.entries(pages).map(([key, title]) =>
+        h("button", { class: "settings-entry", type: "button", onclick: () => {
+          state.settingsPage = key;
+          renderAccounts();
+          $("accounts").scrollTop = 0;
+        } },
+          h("span", { class: "settings-entry-text" }, h("span", { class: "settings-entry-name" }, title),
+            h("span", { class: "settings-entry-summary" }, summaries[key])),
+          icon("chevron", "settings-next")))));
+    return;
+  }
+  if (page === "hidden" || page === "about") {
+    $("accounts").replaceChildren(...header, ...(page === "hidden" ? hiddenRulesSection() : aboutSection()));
+    return;
+  }
   const ghAccounts = accts.filter((a) => a.provider === "github");
   const adoAccounts = accts.filter((a) => a.provider === "ado");
   const ghStatus = providerStatus(state.data, "github");
@@ -1779,27 +1917,47 @@ function renderAccounts() {
     const picker = getGroupPicker(a.label);
     const watched = a.reviewerGroups || [];
     const searchInput = picker.open
-      ? h("input", {
-          type: "search",
-          class: "group-search-input",
-          value: picker.query,
-          placeholder: "Search ADO teams or Entra/AAD groups…",
-          "aria-label": `Search reviewer groups in ${a.label}`,
-          autocomplete: "off",
-          oninput: (e) => {
-            picker.query = e.target.value;
-            clearTimeout(groupSearchTimers.get(a.label));
-            const timer = setTimeout(() => runGroupSearch(a.label, picker.query), 250);
-            groupSearchTimers.set(a.label, timer);
-          },
-          onkeydown: (e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
+      ? h("div", { class: `search${picker.query ? " has-query" : ""}` },
+          h("input", {
+            type: "search",
+            class: "group-search-input",
+            value: picker.query,
+            placeholder: "Search ADO teams or Entra/AAD groups…",
+            "aria-label": `Search reviewer groups in ${a.label}`,
+            autocomplete: "off",
+            oninput: (e) => {
+              picker.query = e.target.value;
+              const box = e.target.parentElement;
+              box?.classList.toggle("has-query", !!picker.query);
+              const clear = box?.querySelector(".search-clear");
+              if (clear) clear.hidden = !picker.query;
               clearTimeout(groupSearchTimers.get(a.label));
-              runGroupSearch(a.label, picker.query);
-            }
-          },
-        })
+              const timer = setTimeout(() => runGroupSearch(a.label, picker.query), 250);
+              groupSearchTimers.set(a.label, timer);
+            },
+            onkeydown: (e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                clearTimeout(groupSearchTimers.get(a.label));
+                runGroupSearch(a.label, picker.query);
+              }
+            },
+          }),
+          h("button", {
+            class: "search-clear",
+            type: "button",
+            title: "Clear search",
+            "aria-label": "Clear search",
+            hidden: !picker.query,
+            onclick: () => {
+              picker.query = "";
+              clearTimeout(groupSearchTimers.get(a.label));
+              runGroupSearch(a.label, "");
+              renderAccounts();
+            },
+          }, icon("close")),
+          icon("search", "search-icon"),
+        )
       : null;
 
     return h(
@@ -1809,14 +1967,14 @@ function renderAccounts() {
         "div",
         { class: "card-head" },
         h("div", { class: "text" }, h("div", {}, a.label), h("div", { class: `desc${a.ok ? "" : " bad"}` }, a.scope)),
-        toggleSwitch(a.enabled, `Show pull requests from ${a.label}`, async (e) => {
+        page === "connections" ? toggleSwitch(a.enabled, `Show pull requests from ${a.label}`, async (e) => {
           const enabled = e.target.checked;
           try {
             if (demo) { a.enabled = enabled; render(); }
             else { await request("toggleAccount", { accountId: a.id, enabled }); await refresh(false, { provider: "ado" }); }
           } catch (err) { e.target.checked = !enabled; toast(err.message); }
-        }),
-        h("button", {
+        }) : null,
+        page === "connections" ? h("button", {
           class: "link",
           type: "button",
           onclick: async () => {
@@ -1825,9 +1983,9 @@ function renderAccounts() {
               else { await request("removeOrganization", { name: a.label }); await refresh(false, { provider: "ado" }); }
             } catch (err) { toast(err.message); }
           },
-        }, "Remove"),
+        }, "Remove") : null,
       ),
-      a.enabled
+      page === "groups" && a.enabled
         ? h(
             "div",
             { class: "org-groups" },
@@ -1885,22 +2043,25 @@ function renderAccounts() {
 
   $("accounts").replaceChildren(
     ...[
-      h("button", { class: "icon-btn back", title: "Back", "aria-label": "Back", onclick: closeSubView }, icon("back")),
-      h("h2", {}, "Settings"),
-      h("div", { class: "setup-head", style: { "margin-top": "18px" } }, providerBadge("github"), h("h3", {}, "GitHub accounts"), statusPill("github")),
+      ...header,
+      ...(page === "connections" ? [
+      h("div", { class: "setup-head", style: { "margin-top": "18px" } }, h("h3", {}, "GitHub accounts")),
       h("p", { class: "hint" }, "Turn accounts on or off to choose which GitHub pull requests show up in your list."),
       ...ghCards,
       ghEmptyHelper,
       ghAccounts.length
         ? h("button", { class: "link add", onclick: () => { state.recheckAuth = true; copyText("gh auth login", "sign-in command", "Copied gh auth login — run it in Terminal, then click Refresh."); } }, "Connect another GitHub account")
         : null,
-      h("div", { class: "setup-head", style: { "margin-top": "20px" } }, providerBadge("ado"), h("h3", {}, "Azure DevOps organizations"), statusPill("ado")),
-      h("p", { class: "hint" }, "Add organizations and watch reviewer groups to surface team and Entra/AAD review requests."),
+      h("div", { class: "setup-head", style: { "margin-top": "20px" } }, h("h3", {}, "Azure DevOps organizations")),
+      h("p", { class: "hint" }, "Add organizations to include their pull requests."),
       ...adoCards,
       adoEmptyHelper,
       state.addingOrganization ? orgForm(() => { state.addingOrganization = false; render(); }) : h("button", { class: "link add", onclick: () => { state.addingOrganization = true; render(); } }, "Add organization"),
-      ...hiddenRulesSection(),
-      ...aboutSection(),
+      ] : [
+        h("p", { class: "hint" }, "Watch groups to include their Azure DevOps review requests."),
+        ...adoCards.filter((_, index) => adoAccounts[index].enabled),
+        !adoAccounts.some((a) => a.enabled) ? h("p", { class: "hint" }, "Enable an Azure DevOps organization in Accounts to watch its groups.") : null,
+      ]),
     ].filter(Boolean),
   );
 }
@@ -1922,7 +2083,6 @@ function currentPr() {
 }
 
 document.addEventListener("keydown", (e) => {
-  if (e.target.closest?.("select")) return;
   if (!$("menu").hidden) {
     if (e.key === "Escape") { e.preventDefault(); hideMenu(true); }
     else if (e.key === "Tab") hideMenu();

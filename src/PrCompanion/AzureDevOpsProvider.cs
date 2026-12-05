@@ -26,6 +26,7 @@ internal sealed class AzureDevOpsProvider
     private readonly ConcurrentDictionary<string, string> identityCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, int> consecutiveFailures = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, List<AdoReviewerGroupSuggestion>> suggestedGroupsCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly AuthorAvatars avatars = new();
 
     public async Task<ProviderResult> LoadAsync(AppSettings settings, bool force = false, bool refreshAuth = false)
     {
@@ -387,6 +388,7 @@ internal sealed class AzureDevOpsProvider
                 myVote: myVote, groupApproved: groupApproved, detailsLoaded: false, projectId: projectId));
         }
 
+        allPrs = await avatars.LoadAsync(allPrs, token, $"ado:{org.Name}:{identity}", "dev.azure.com");
         AppLog.Write("ado.load.timing", new
         {
             organization = org.Name,
@@ -645,6 +647,6 @@ internal sealed class AzureDevOpsProvider
             pr.Text("mergeStatus") == "conflicts",
             pr.Text("mergeStatus") == "succeeded" && policies is { Count: > 0 } && policies.All(p => p.State == "success"),
             0, checks, reviewers, policies, reviewAssignment, requestedGroups, myVote, groupApproved,
-            DetailsLoaded: detailsLoaded, ProjectId: projectId);
+            DetailsLoaded: detailsLoaded, ProjectId: projectId, AuthorAvatarUrl: pr.GetProperty("createdBy").Text("imageUrl"));
     }
 }

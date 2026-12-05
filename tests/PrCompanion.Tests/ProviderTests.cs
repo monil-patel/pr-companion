@@ -143,7 +143,7 @@ public sealed class ProviderTests
           "number": 12, "title": "Title", "url": "https://github.com/acme/repo/pull/12",
           "updatedAt": "2026-01-02T00:00:00Z", "isDraft": false,
           "mergeable": "MERGEABLE", "mergeStateStatus": "BLOCKED", "reviewDecision": "APPROVED",
-          "headRefName": "branch", "baseRefName": "main", "author": {"login":"alex"},
+          "headRefName": "branch", "baseRefName": "main", "author": {"login":"alex","avatarUrl":"https://avatars.githubusercontent.com/u/42?s=32"},
           "repository": {"name":"repo", "nameWithOwner":"acme/repo", "url":"https://github.com/acme/repo", "owner":{"login":"acme"}},
           "reviewRequests": {"nodes":[]}, "latestReviews": {"nodes":[{"author":{"login":"pat"}, "state":"APPROVED"}]},
           "commits": {"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[
@@ -155,6 +155,7 @@ public sealed class ProviderTests
         Assert.False(pr.MergeReady);
         Assert.Equal("success", pr.Checks.State);
         Assert.Equal("approved", Assert.Single(pr.Reviewers).Vote);
+        Assert.Equal("https://avatars.githubusercontent.com/u/42?s=32", pr.AuthorAvatarUrl);
     }
 
     [Fact]
@@ -194,6 +195,7 @@ public sealed class ProviderTests
         Assert.Equal("unknown", pr.Checks.State);
         Assert.False(pr.MergeReady);
         Assert.Empty(pr.Reviewers);
+        Assert.Equal("", pr.AuthorAvatarUrl);
     }
 
     [Fact]
@@ -203,7 +205,7 @@ public sealed class ProviderTests
         {
           "pullRequestId": 15, "title": "Title", "sourceRefName": "refs/heads/feature",
           "targetRefName": "refs/heads/main", "creationDate": "2026-01-02T00:00:00Z",
-          "mergeStatus": "succeeded", "createdBy": {"displayName":"Alex"},
+          "mergeStatus": "succeeded", "createdBy": {"displayName":"Alex","imageUrl":"https://dev.azure.com/contoso/_apis/GraphProfile/MemberAvatars/alex"},
           "repository": {"name":"service"}, "reviewers": [{"displayName":"Pat","vote":10,"isRequired":true}]
         }
         """);
@@ -217,6 +219,7 @@ public sealed class ProviderTests
         Assert.False(result.MergeReady);
         Assert.Equal("failure", result.Checks.State);
         Assert.Equal("approved", Assert.Single(result.Reviewers).Vote);
+        Assert.Equal("https://dev.azure.com/contoso/_apis/GraphProfile/MemberAvatars/alex", result.AuthorAvatarUrl);
     }
 
     [Fact]

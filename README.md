@@ -36,7 +36,7 @@ Press **Ctrl+Alt+P** or select the taskbar button to open PR Companion.
 
 ### Updates
 
-PR Companion checks GitHub Releases for updates when it starts. To check at any time, open **More (...)** → **Settings** → **About** and select **Check for updates**, or right-click the tray icon and select **Check for updates...**. Turn on **Get beta updates** to get new versions before they reach everyone.
+PR Companion checks GitHub Releases for updates when it starts. To check at any time, open **More (...)** → **Settings** → **About and updates** and select **Check for updates**. You can also right-click the tray icon and select **Check for updates...**. Turn on **Get beta updates** to get new versions before they reach everyone.
 
 ## Tour
 
@@ -69,16 +69,22 @@ Install the .NET 8 SDK, the WebView2 Runtime, GitHub CLI, and Azure CLI. The Git
 1. Sign in to GitHub with `gh auth login`.
 2. Sign in to Azure with `az login --allow-no-subscriptions`.
 3. Run `dotnet run --project src\PrCompanion\PrCompanion.csproj`.
-4. Open **More** → **Settings** and add each Azure DevOps organization.
+4. Open **More** → **Settings** → **Accounts** and add each Azure DevOps organization.
 5. Right-click the taskbar button and select **Pin to taskbar**.
 
 ## Use
 
 The popup opens above the taskbar button and matches the Windows light or dark theme. Its default size is 448 × 728 logical pixels. It scales with display DPI and fits within smaller screens. Press **Ctrl+Alt+P** or select the taskbar or tray icon to toggle it. Select outside the popup to minimize it.
 
+PR titles lead each row. Repository names and aligned PR IDs provide secondary context. Review requests include author avatars, with initials if unavailable. Hover over a row or expand it to see the author, full repository name, and update time.
+
+The native app fetches avatars with CLI credentials and caches the images in memory. Credentials never reach the web view.
+
+Settings has separate pages for Accounts, Review groups, Hidden pull requests, and About and updates. Select Back or press Escape to return to the Settings index.
+
 - Select a row or press **Space** to show checks, policies, reviewers, and branches.
 - Hover over a row and select the open button, press **Enter**, or right-click to open the PR in your browser.
-- Hover over or focus a status icon to see blockers.
+- Hover over or focus a status icon to see blockers, review groups, and teammate approval.
 - Right-click a row or press **Shift+F10** to open links or copy the URL, branch name, or Markdown link.
 - Use Search and the repository selector to filter your PRs.
 - In the **More (...)** menu, select **Status** or **Repository** under **Group by**. The saved choice applies to both tabs.
