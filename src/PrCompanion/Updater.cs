@@ -19,6 +19,10 @@ internal static class Updater
 
     // Read on every check so a channel change in Settings applies without a restart.
     public static Func<string> ChannelSource { get; set; } = () => Stable;
+    internal static Action<AppInfo> ExitHandler { get; set; } = app =>
+    {
+        if (!CompanionApp.RequestExit(app.Id)) Application.Exit();
+    };
 
     internal static string NormalizeChannel(string? channel) =>
         string.Equals(channel, Beta, StringComparison.OrdinalIgnoreCase) ? Beta : Stable;
@@ -130,8 +134,10 @@ internal static class Updater
             ?? throw new IOException("The update could not be downloaded.");
         ValidateArchive(download.FilePath, app.Id);
         AppLog.Write("updater.install", new { tag, channel = managerChannel, path = download.FilePath });
-        if (!await m.InstallUpdateAsync(download))
+        // Avoid Updatum's hard Environment.Exit(0) so TrayContext disposes WebView2 cleanly before the relaunch.
+        if (!await m.InstallUpdateAsync(download, forceTerminate: false))
             throw new IOException("The update could not be installed.");
+        ExitHandler(app);
     }
 
     public static async Task CheckAsync(AppInfo app, bool interactive)

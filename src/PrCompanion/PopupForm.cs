@@ -25,6 +25,7 @@ internal sealed class PopupForm : Form
     public Func<string, JsonElement, Task>? AppMessage;
     public event Action<int>? ActionCountChanged;
     public bool IsOpen => Visible && WindowState != FormWindowState.Minimized;
+    public uint? WebViewProcessId => !IsDisposed && !view.IsDisposed ? view.CoreWebView2?.BrowserProcessId : null;
 
     public PopupForm(AppInfo app)
     {
@@ -196,8 +197,8 @@ internal sealed class PopupForm : Form
 
     public void Post(object message)
     {
-        if (view.CoreWebView2 is not null)
-            view.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(message, SettingsStore.JsonOptions));
+        if (IsDisposed || view.IsDisposed || view.CoreWebView2 is null) return;
+        view.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(message, SettingsStore.JsonOptions));
     }
 
     private void ApplyThemeBackground()
@@ -345,6 +346,16 @@ internal sealed class PopupForm : Form
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         UnregisterHotKey(Handle, HotkeyId);
         base.OnFormClosed(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+            if (IsHandleCreated) UnregisterHotKey(Handle, HotkeyId);
+        }
+        base.Dispose(disposing);
     }
 
     [StructLayout(LayoutKind.Sequential)]
