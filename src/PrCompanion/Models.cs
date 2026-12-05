@@ -38,6 +38,6 @@ internal sealed record PullRequest(
     bool Draft, bool Conflicts, bool MergeReady, int Unresolved, Checks Checks, List<Reviewer> Reviewers,
     List<Policy>? Policies = null, string? ReviewAssignment = null, List<string>? RequestedGroups = null,
     string? MyVote = null, bool GroupApproved = false, bool DetailsLoaded = true,
-    string? ProjectId = null, string? Host = null);
+    string? ProjectId = null, string? Host = null, string? AuthorAvatarUrl = null);
 
 internal sealed record ProviderResult(List<PullRequest> PullRequests, List<Account> Accounts, ProviderState State);

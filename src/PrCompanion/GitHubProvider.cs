@@ -28,6 +28,7 @@ internal sealed class GitHubProvider
     private readonly ConcurrentDictionary<string, int> consecutiveFailures = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> tokenCache = new(StringComparer.OrdinalIgnoreCase);
     private List<DiscoveredAccount>? discoveredAccounts;
+    private readonly AuthorAvatars avatars = new();
 
     private const string AuthoredQuery = """
         query($search: String!, $after: String) {
@@ -65,7 +66,7 @@ internal sealed class GitHubProvider
             nodes {
               ... on PullRequest {
                 number title url updatedAt isDraft mergeable mergeStateStatus reviewDecision
-                headRefName baseRefName author { login }
+                headRefName baseRefName author { login avatarUrl(size: 32) }
                 repository { name nameWithOwner url owner { login } }
                 reviewRequests(first: 25) {
                   nodes { requestedReviewer { ... on User { login } ... on Team { name } } }
@@ -368,7 +369,7 @@ internal sealed class GitHubProvider
         ? ["auth", "token", "--hostname", host]
         : ["auth", "token", "--hostname", host, "--user", login];
 
-    private static async Task<(List<PullRequest> PullRequests, List<string> Warnings, bool Truncated)> FetchAsync(string host, string login, string label, string token)
+    private async Task<(List<PullRequest> PullRequests, List<string> Warnings, bool Truncated)> FetchAsync(string host, string login, string label, string token)
     {
         var endpoint = GraphQlEndpoint(host);
 
@@ -391,6 +392,7 @@ internal sealed class GitHubProvider
         var warnings = new List<string>(authoredWarnings.Count + reviewWarnings.Count);
         warnings.AddRange(authoredWarnings);
         warnings.AddRange(reviewWarnings);
+        prs = await avatars.LoadAsync(prs, token, $"github:{host}:{login}", host);
         return (prs, warnings, reviewTruncated);
     }
 
@@ -488,7 +490,7 @@ internal sealed class GitHubProvider
             pr.Text("title"), pr.Text("headRefName"), pr.Text("baseRefName"), DateTimeOffset.Parse(pr.Text("updatedAt")),
             "Updated", review, pr.Flag("isDraft"), pr.Text("mergeable") == "CONFLICTING", pr.Text("mergeStateStatus") == "CLEAN",
             0, checks, votes.Values.ToList(), null, reviewAssignment, requestedGroups, myVote,
-            DetailsLoaded: detailsLoaded, Host: host);
+            DetailsLoaded: detailsLoaded, Host: host, AuthorAvatarUrl: pr.GetProperty("author").Text("avatarUrl"));
     }
 
     private static bool TryGetRollup(JsonElement pr, out JsonElement rollup)
