@@ -89,6 +89,9 @@ body.demo-frame .app { width: min(448px, 100vw); height: min(728px, 100dvh); bor
 .icon-btn[aria-pressed="true"] { background: var(--control-hover); color: var(--text); }
 .icon-btn svg { width: 16px; height: 16px; }
 .icon-btn.spinning svg { animation: spin 0.8s linear infinite; }
+.update-banner { display: flex; align-items: center; gap: 12px; flex-shrink: 0; padding: 8px 16px; border-top: 1px solid var(--divider); background: var(--control); font-size: 12px; }
+.update-banner span { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--text-2); }
+.update-banner .btn { flex-shrink: 0; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* Pivot tabs */

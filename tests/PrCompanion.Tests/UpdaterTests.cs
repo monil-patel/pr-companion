@@ -8,6 +8,46 @@ namespace PrCompanion.Tests;
 
 public sealed class UpdaterTests
 {
+    [Fact]
+    public void UpdateNotificationRetainsLatestCheckAndClearsOnChannelChange()
+    {
+        var originalSource = Updater.ChannelSource;
+        var originalCheck = Updater.LastCheck;
+        var channel = Updater.Stable;
+        var notifications = new List<UpdateCheck?>();
+        void OnChanged(UpdateCheck? check) => notifications.Add(check);
+        Updater.ChannelSource = () => channel;
+        Updater.CheckChanged += OnChanged;
+        try
+        {
+            var check = new UpdateCheck("1.0.0", Updater.Stable, true, "v1.0.1");
+            Updater.PublishCheck(check);
+            Assert.Same(check, Updater.LastCheck);
+            Assert.Single(notifications);
+            Assert.Same(check, notifications[0]);
+
+            channel = Updater.Beta;
+            Assert.Null(Updater.LastCheck);
+            Updater.PublishCheck(null);
+            Assert.Null(notifications[^1]);
+
+            Updater.PublishCheck(check);
+            Assert.Null(Updater.LastCheck);
+            Assert.Equal(2, notifications.Count);
+
+            var current = new UpdateCheck("1.0.0", Updater.Beta, false);
+            Updater.PublishCheck(current);
+            Assert.Same(current, Updater.LastCheck);
+            Assert.False(notifications[^1]!.Available);
+        }
+        finally
+        {
+            Updater.CheckChanged -= OnChanged;
+            Updater.ChannelSource = originalSource;
+            Updater.PublishCheck(originalCheck);
+        }
+    }
+
     [Theory]
     [InlineData(Architecture.X64, "PrCompanion-v0.1.0-win-x64.zip", true)]
     [InlineData(Architecture.X64, "PrCompanion-v0.1.0-win-arm64.zip", false)]

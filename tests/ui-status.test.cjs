@@ -172,6 +172,78 @@ function nodes(node) {
   return typeof node === "object" ? [node, ...node.children.flatMap(nodes)] : [];
 }
 
+function updateContext() {
+  const banner = { hidden: true, children: [], replaceChildren(...children) { this.children = children; } };
+  const messages = [];
+  const toasts = [];
+  let listener;
+  const context = vm.createContext({
+    window: { chrome: { webview: {
+      postMessage: (m) => messages.push(m),
+      addEventListener: (_, handler) => { listener = handler; },
+    } }, addEventListener() {} },
+    location: { search: "" },
+    state: { view: "list" },
+    h: (tag, props, ...children) => ({ tag, props, children }),
+    $: () => banner,
+    renderAccounts() {},
+    toast: (text) => toasts.push(text),
+  });
+  vm.runInContext(source.slice(0, source.indexOf("// ---------- helpers ----------")), context);
+  vm.runInContext(source.slice(source.indexOf("const about ="), source.indexOf("function hiddenRulesSection()")), context);
+  return { banner, messages, toasts, context, listener };
+}
+
+test("update notification stays quiet until Update opens the native confirmation", async () => {
+  const { banner, messages, context, listener } = updateContext();
+  listener({ data: { type: "updateAvailable", update: { available: true, latest: "<b>v1.2.3</b>" } } });
+  assert.equal(banner.hidden, false);
+  assert.equal(banner.children[0].children[0], "PR Companion <b>v1.2.3</b> is available.");
+  assert.equal(messages.length, 0);
+  assert.equal(banner.children[1].children[0], "Update");
+
+  const confirming = banner.children[1].props.onclick();
+  assert.equal(banner.children[1].props.disabled, true);
+  await vm.runInContext("confirmUpdate()", context);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].type, "confirmUpdate");
+  listener({ data: { type: "data", id: messages[0].id } });
+  await confirming;
+  assert.equal(banner.hidden, false, "Declining the dialog must leave the update available");
+  assert.equal(banner.children[1].props.disabled, false);
+});
+
+test("cached updates appear at startup and clear when no update is available or the channel changes", async () => {
+  const { banner, messages, context, listener } = updateContext();
+  const loading = vm.runInContext("loadAbout()", context);
+  assert.equal(messages[0].type, "about");
+  listener({ data: {
+    type: "data", id: messages[0].id, version: "1.0.0", channel: "stable",
+    update: { available: true, latest: "v1.0.1" },
+  } });
+  await loading;
+  assert.equal(banner.hidden, false);
+  context.state.view = "accounts";
+  listener({ data: { type: "updateAvailable", update: { available: false } } });
+  assert.equal(banner.hidden, true);
+  assert.equal(banner.children.length, 0);
+  listener({ data: { type: "updateAvailable", update: { available: true } } });
+  assert.equal(banner.hidden, false);
+  listener({ data: { type: "updateAvailable", update: null } });
+  assert.equal(banner.hidden, true);
+});
+
+test("update dialog errors remain visible and allow another attempt", async () => {
+  const { banner, messages, toasts, listener } = updateContext();
+  listener({ data: { type: "updateAvailable", update: { available: true } } });
+  const confirming = banner.children[1].props.onclick();
+  listener({ data: { type: "error", id: messages[0].id, message: "Network unavailable" } });
+  await confirming;
+  assert.deepEqual(toasts, ["Could not open the update dialog: Network unavailable"]);
+  assert.equal(banner.hidden, false);
+  assert.equal(banner.children[1].props.disabled, false);
+});
+
 function renderedPr(overrides = {}) {
   return pr({
     provider: "github",

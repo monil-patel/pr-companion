@@ -49,6 +49,7 @@ internal static class Program
                         version = Updater.CurrentVersionLabel(App),
                         channel = Updater.NormalizeChannel(settings.UpdateChannel),
                         isDev = App.IsDev,
+                        update = Updater.LastCheck,
                     });
                     return;
                 case "checkForUpdates":
@@ -57,6 +58,10 @@ internal static class Program
                     return;
                 case "installUpdate":
                     await Updater.InstallAsync(App);
+                    popup.Post(new { type = "data", id });
+                    return;
+                case "confirmUpdate":
+                    await Updater.CheckAsync(App, interactive: true);
                     popup.Post(new { type = "data", id });
                     return;
             }
@@ -157,6 +162,7 @@ internal static class Program
                         break;
                     case "setUpdateChannel":
                         MutateSettings(store, settings, () => settings.UpdateChannel = Updater.NormalizeChannel(m.Text("channel")));
+                        Updater.PublishCheck(null);
                         popup.Post(new { type = "data", id, channel = settings.UpdateChannel });
                         break;
                     default:
