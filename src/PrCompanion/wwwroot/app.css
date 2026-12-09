@@ -247,7 +247,6 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .glyph.warn { color: var(--caution); }
 .glyph.good { color: var(--success); }
 .glyph.muted { color: var(--text-3); }
-.pr .status-icon .glyph.warn, .pr .status-icon .glyph.good { color: var(--text-2); }
 .pr .provider-icon { width: 12px; height: 12px; opacity: 0.9; }
 
 .status-tooltip { position: absolute; z-index: 20; width: min(288px, calc(100% - 8px)); max-height: calc(100% - 8px); overflow-y: auto; padding: 12px; border-radius: 8px; background: var(--tooltip-surface); border: 1px solid var(--stroke); box-shadow: var(--menu-shadow); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
