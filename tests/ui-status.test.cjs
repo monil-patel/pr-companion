@@ -12,7 +12,7 @@ const getStatus = vm.runInNewContext(`${source.slice(start, end)}\nstatus;`);
 const getRepositories = vm.runInNewContext(`${source.slice(start, end)}\nrepositoryOptions;`);
 const filterRepositories = vm.runInNewContext(`${source.slice(start, end)}\nfilterRepositoryOptions;`);
 const screenHelpers = vm.runInNewContext(
-  `${source.slice(start, end)}\n({ providerStatus, needsSetup, bannerFailures, staleProviders, reviewBucketOf, unreviewedCount, hiddenRuleFor, isPrHidden, badgeCount });`,
+  `${source.slice(start, end)}\n({ providerStatus, needsSetup, bannerFailures, staleProviders, reviewBucketOf, unreviewedCount, normalizeHiddenRule, hiddenRuleFor, isPrHidden, badgeCount });`,
 );
 const renderStart = source.indexOf("// ---------- rendering ----------", end);
 assert.ok(renderStart > end, "Repository filtering must be present");
@@ -381,15 +381,20 @@ function settingsView() {
   Object.assign(view.context, {
     $: () => panel,
     about: { loaded: true, version: "1.0" },
+    groupSearchTimers: new Map(),
     getGroupPicker: (name) => {
-      if (!pickers.has(name)) pickers.set(name, { open: false, query: "", suggestions: [] });
+      if (!pickers.has(name)) pickers.set(name, { focused: false, query: "", suggestions: [], results: null, busyIds: new Set() });
       return pickers.get(name);
     },
-    toggleSwitch: (checked, label, onchange) => view.context.h("input", { checked, "aria-label": label, onchange }),
+    shouldShowGroupPanel: () => false,
+    buildGroupResultsNodes: () => [],
+    buildWatchedGroupNodes: () => [view.context.h("div", { class: "group-watched-row" })],
+    toggleSwitch: (checked, label, onchange) => view.context.h("input", { type: "checkbox", checked, "aria-label": label, onchange }),
     hiddenRulesSection: () => [view.context.h("form", { class: "hidden-rule-form" })],
     aboutSection: () => [view.context.h("div", { class: "about-card" }, "About controls")],
-    buildWatchedGroupChips: () => view.context.h("div", { class: "group-chips" }),
     loadGroupSuggestions: () => {},
+    updateOrgPickerResults: () => {},
+    runGroupSearch: () => {},
     providerBadge: () => view.context.h("img", {}),
     statusPill: () => view.context.h("span", {}),
     loadAbout: () => {},
@@ -417,7 +422,8 @@ test("Settings opens a compact index and preserves separate account, group, hidd
   assert.equal(view.entries().length, 4);
   view.entries()[1].props.onclick();
   assert.ok(view.panel.children.flatMap(nodes).some((node) => node.props.class === "org-groups"));
-  assert.equal(view.panel.children.flatMap(nodes).filter((node) => node.tag === "input").length, 0);
+  assert.equal(view.panel.children.flatMap(nodes).filter((node) => node.tag === "input" && node.props.type === "checkbox").length, 0);
+  assert.equal(view.panel.children.flatMap(nodes).filter((node) => node.tag === "input" && node.props.type === "search").length, 1);
   vm.runInContext("closeSubView()", view.context);
   view.entries()[2].props.onclick();
   assert.ok(view.panel.children.flatMap(nodes).some((node) => node.props.class === "hidden-rule-form"));
@@ -1050,3 +1056,148 @@ test("handles rollup-only check status and lazy detail loading placeholders", ()
   assert.equal(cachedItem.detailsLoaded, true);
   assert.equal(cachedItem.checks.total, 1);
 });
+
+test("typed author-contains rules match review PRs by name or email and never hide authored PRs", () => {
+  const containsRule = screenHelpers.normalizeHiddenRule({
+    type: "author",
+    match: "contains",
+    scope: "all",
+    provider: "ado",
+    account: "microsoft",
+    value: "gittrain",
+    label: "gittrain",
+  });
+  assert.equal(containsRule.scope, "review");
+
+  const botByName = renderedPr({ provider: "ado", account: "microsoft", role: "reviewer", author: "GitTrain Service", authorUniqueName: "svc@contoso.com" });
+  const botByEmail = renderedPr({ provider: "ado", account: "microsoft", role: "reviewer", author: "Release Automation", authorUniqueName: "gittrain-bot@contoso.com" });
+  const myPr = renderedPr({ provider: "ado", account: "microsoft", role: "author", author: "GitTrain Service", authorUniqueName: "gittrain@contoso.com" });
+  const otherOrg = renderedPr({ provider: "ado", account: "contoso", role: "reviewer", author: "GitTrain Service" });
+
+  assert.equal(screenHelpers.isPrHidden(botByName, [containsRule]), true);
+  assert.equal(screenHelpers.isPrHidden(botByEmail, [containsRule]), true);
+  assert.equal(screenHelpers.isPrHidden(myPr, [containsRule]), false);
+  assert.equal(screenHelpers.isPrHidden(otherOrg, [containsRule]), false);
+
+  const exactWithIdentity = screenHelpers.hiddenRuleFor(
+    renderedPr({ provider: "ado", account: "microsoft", role: "reviewer", author: "Old Name", authorId: "id-9", authorUniqueName: "bot@contoso.com" }),
+    "author",
+  );
+  assert.equal(
+    screenHelpers.isPrHidden(
+      renderedPr({ provider: "ado", account: "microsoft", role: "reviewer", author: "New Name", authorId: "id-9", authorUniqueName: "other@contoso.com" }),
+      [exactWithIdentity],
+    ),
+    true,
+  );
+});
+
+test("the settings composer adds a typed contains rule even with no fetched PRs and shows empty-state truncation", () => {
+  const view = groupingView();
+  view.context.initialData = {
+    prs: [],
+    accounts: [
+      { id: "gh1", provider: "github", label: "monil-patel", enabled: true, ok: true },
+      { id: "ado1", provider: "ado", label: "microsoft", enabled: true, ok: true },
+    ],
+    providers: { github: { ok: true, status: "ready" }, ado: { ok: true, status: "ready", truncated: true } },
+  };
+  vm.runInContext("state.tab = 'review'; state.data = initialData;", view.context);
+  vm.runInContext(source.slice(source.indexOf("function hiddenRulesSection("), source.indexOf("function renderAccounts(")), view.context);
+  const section = () => vm.runInContext("hiddenRulesSection()", view.context);
+
+  let elements = nodes({ props: {}, children: section() });
+  const input = elements.find((node) => node.props["aria-label"] === "Choose an author to hide");
+  assert.equal(input.props.disabled, false);
+
+  const scopeSelect = elements.find((node) => node.props["aria-label"] === "Applies to");
+  assert.ok(scopeSelect);
+  scopeSelect.props.onchange({ target: { value: "account:ado:microsoft" } });
+
+  input.props.oninput({ target: { value: "GitTrain" } });
+  const addBtn = elements.find((node) => node.props.class && node.props.class.includes("hidden-add-btn"));
+  assert.equal(addBtn.disabled, false);
+  addBtn.props.onclick();
+
+  const saved = JSON.parse(view.store.get("prc.settings")).hiddenRules;
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].match, "contains");
+  assert.equal(saved[0].scope, "review");
+  assert.equal(saved[0].provider, "ado");
+  assert.equal(saved[0].account, "microsoft");
+  assert.equal(saved[0].value, "GitTrain");
+
+  elements = nodes({ props: {}, children: section() });
+  assert.ok(elements.some((node) => node.props.class === "hidden-rule-tag" && node.children.includes("Contains")));
+
+  // Empty-state truncation notice renders even when all fetched review PRs are hidden
+  view.context.truncatedData = {
+    prs: [
+      renderedPr({ key: "bot-1", provider: "ado", account: "microsoft", role: "reviewer", author: "GitTrain Service" }),
+    ],
+    accounts: view.context.initialData.accounts,
+    providers: { github: { ok: true, status: "ready" }, ado: { ok: true, status: "ready", truncated: true } },
+  };
+  vm.runInContext("state.tab = 'review'; state.data = truncatedData; renderList();", view.context);
+  const listNodes = nodes({ props: {}, children: view.list.children });
+  const textContent = listNodes.flatMap((n) => n.children.filter((c) => typeof c === "string")).join(" ");
+  assert.match(textContent, /1 pull request hidden/);
+  assert.match(textContent, /Scanned up to 500/);
+});
+
+test("review groups shows the search input immediately at top, renders compact watched rows below, and merges local suggestions on search", () => {
+  const view = groupingView();
+  Object.assign(view.context, {
+    demo: true,
+    document: { querySelector: () => null },
+    CSS: { escape: (s) => s },
+    request: async () => ({ groups: [] }),
+    refresh: () => {},
+    toast: () => {},
+    renderAccounts: () => {},
+  });
+  vm.runInContext(source.slice(source.indexOf("const groupPickers ="), source.indexOf("const about =")), view.context);
+
+  const account = {
+    id: "ado:microsoft",
+    provider: "ado",
+    label: "microsoft",
+    scope: "dev.azure.com/microsoft",
+    ok: true,
+    enabled: true,
+    reviewerGroups: [
+      { id: "g-1", name: "[TEAM FOUNDATION]\\ES Developer Productivity Dev", email: null },
+    ],
+  };
+  view.context.account = account;
+
+  const picker = vm.runInContext("getGroupPicker('microsoft')", view.context);
+  picker.suggestions = [
+    { id: "g-1", name: "[TEAM FOUNDATION]\\ES Developer Productivity Dev", email: null, source: "pr" },
+    { id: "g-2", name: "[TEAM FOUNDATION]\\WAVE Team", email: null, source: "pr" },
+  ];
+
+  // Unfocused with watched groups: results panel stays hidden so watched items aren't duplicated
+  assert.equal(vm.runInContext("shouldShowGroupPanel(account, getGroupPicker('microsoft'))", view.context), false);
+
+  // Watched rows render compact display names and quiet scope subtitle
+  const watchedNodes = nodes({ props: {}, children: vm.runInContext("buildWatchedGroupNodes(account)", view.context) });
+  assert.ok(watchedNodes.some((n) => n.props.class === "group-watched-name" && n.children.includes("ES Developer Productivity Dev")));
+  assert.ok(watchedNodes.some((n) => n.props.class === "desc" && n.children.includes("TEAM FOUNDATION")));
+  assert.ok(!watchedNodes.some((n) => n.props.class === "group-chips"));
+
+  // Focusing the empty search box suggests only unwatched groups
+  picker.focused = true;
+  assert.equal(vm.runInContext("shouldShowGroupPanel(account, getGroupPicker('microsoft'))", view.context), true);
+  const suggestedNodes = nodes({ props: {}, children: vm.runInContext("buildGroupResultsNodes(account)", view.context) });
+  const suggestedNames = suggestedNodes.filter((n) => n.props.class === "group-option-name").map((n) => n.children[0]);
+  assert.deepEqual(suggestedNames, ["WAVE Team"]);
+
+  // Searching "[TEAM FOUNDATION]" still surfaces matching local suggestions even when remote returns []
+  picker.query = "[TEAM FOUNDATION]";
+  picker.results = [];
+  const searchNodes = nodes({ props: {}, children: vm.runInContext("buildGroupResultsNodes(account)", view.context) });
+  const searchNames = searchNodes.filter((n) => n.props.class === "group-option-name").map((n) => n.children[0]);
+  assert.deepEqual(searchNames, ["ES Developer Productivity Dev", "WAVE Team"]);
+});
+

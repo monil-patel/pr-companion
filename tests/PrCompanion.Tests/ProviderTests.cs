@@ -397,6 +397,11 @@ public sealed class ProviderTests
         Assert.Null(searched[0].Email);
         Assert.Equal(g2, searched[1].Id);
         Assert.Equal("build@contoso.com", searched[1].Email);
+
+        Assert.Equal("https://dev.azure.com/contoso/_apis/IdentityPicker/Identities", AzureDevOpsProvider.IdentityPickerUrl("contoso"));
+        using var reqDoc = JsonDocument.Parse(JsonSerializer.Serialize(AzureDevOpsProvider.BuildIdentityPickerRequest("Kernel Security")));
+        var scopes = reqDoc.RootElement.GetProperty("operationScopes").EnumerateArray().Select(e => e.GetString()!).ToArray();
+        Assert.Equal(["ims"], scopes);
     }
 
     [Fact]

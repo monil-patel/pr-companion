@@ -186,16 +186,74 @@ function reviewRequestGroups(prs) {
 function unreviewedCount(prs) {
   return (prs || []).filter((pr) => pr.role === "reviewer" && !pr.draft && !pr.myVote && !pr.groupApproved).length;
 }
+function normalizeHiddenRule(rule) {
+  if (!rule || !rule.type) return null;
+  const type = String(rule.type).trim().toLowerCase();
+  if (type !== "author" && type !== "repository") return null;
+  const match = String(rule.match || "").trim().toLowerCase() === "contains" ? "contains" : "exact";
+  if (type === "repository" && match === "contains") return null;
+  const scope = match === "contains" || String(rule.scope || "").trim().toLowerCase() === "review" ? "review" : "all";
+  const provider = String(rule.provider || "").trim().toLowerCase();
+  const value = String(rule.value || "").trim().replace(type === "repository" ? /\/+$/ : /^$/, "");
+  if (!value) return null;
+  const account = type === "author" && rule.account ? String(rule.account).trim() : "";
+  const out = {
+    type,
+    match,
+    scope,
+    provider,
+    value,
+    label: String(rule.label || value).trim(),
+  };
+  if (account) out.account = account;
+  if (type === "author" && match === "exact" && rule.authorId) out.authorId = String(rule.authorId).trim();
+  if (type === "author" && match === "exact" && rule.authorUniqueName) out.authorUniqueName = String(rule.authorUniqueName).trim();
+  return out;
+}
 function hiddenRuleFor(pr, type) {
   return type === "author"
-    ? { type, provider: pr.provider, account: pr.account, value: pr.author, label: pr.author }
-    : { type, provider: pr.provider, value: pr.repoUrl, label: `${pr.org}/${pr.repo}` };
+    ? {
+        type,
+        match: "exact",
+        scope: "all",
+        provider: pr.provider,
+        account: pr.account,
+        value: pr.author,
+        label: pr.author,
+        ...(pr.authorId ? { authorId: pr.authorId } : {}),
+        ...(pr.authorUniqueName ? { authorUniqueName: pr.authorUniqueName } : {}),
+      }
+    : { type, match: "exact", scope: "all", provider: pr.provider, value: pr.repoUrl, label: `${pr.org}/${pr.repo}` };
 }
 function hiddenRuleKey(rule) {
-  return JSON.stringify([rule.type, rule.provider, rule.type === "author" ? rule.account : "", rule.value]).toLowerCase();
+  const type = String(rule?.type || "").trim().toLowerCase();
+  const match = String(rule?.match || "").trim().toLowerCase() === "contains" ? "contains" : "exact";
+  const scope = match === "contains" || String(rule?.scope || "").trim().toLowerCase() === "review" ? "review" : "all";
+  const provider = String(rule?.provider || "").trim().toLowerCase();
+  const account = type === "author" ? String(rule?.account || "").trim().toLowerCase() : "";
+  const value = String(rule?.value || "").trim().replace(type === "repository" ? /\/+$/ : /^$/, "").toLowerCase();
+  return JSON.stringify([type, match, scope, provider, account, value]);
 }
 function isPrHidden(pr, rules) {
-  return (rules || []).some((rule) => hiddenRuleKey(hiddenRuleFor(pr, rule.type)) === hiddenRuleKey(rule));
+  return (rules || []).some((raw) => {
+    const rule = normalizeHiddenRule(raw);
+    if (!rule) return false;
+    if (rule.scope === "review" && pr.role !== "reviewer") return false;
+    if (rule.provider && rule.provider !== String(pr.provider || "").toLowerCase()) return false;
+    if (rule.type === "repository") {
+      return !!rule.provider && String(pr.repoUrl || "").trim().replace(/\/+$/, "").toLowerCase() === rule.value.toLowerCase();
+    }
+    if (rule.account && rule.account.toLowerCase() !== String(pr.account || "").toLowerCase()) return false;
+    if (rule.match === "contains") {
+      const needle = rule.value.toLowerCase();
+      return String(pr.author || "").toLowerCase().includes(needle)
+        || String(pr.authorUniqueName || "").toLowerCase().includes(needle);
+    }
+    if (!rule.provider || !rule.account) return false;
+    if (rule.authorId && pr.authorId && rule.authorId.toLowerCase() === String(pr.authorId).toLowerCase()) return true;
+    if (rule.authorUniqueName && pr.authorUniqueName && rule.authorUniqueName.toLowerCase() === String(pr.authorUniqueName).toLowerCase()) return true;
+    return String(pr.author || "").toLowerCase() === rule.value.toLowerCase();
+  });
 }
 function badgeCount(prs) {
   return prs.filter((pr) => pr.role === "author" ? !pr.draft && needsAction(pr)
@@ -349,6 +407,9 @@ const state = {
   nudgeDismissed: localStorage.getItem("prc.adoGroupNudgeDismissed") === "1",
   recheckAuth: false,
   pendingRefresh: null,
+  rulesRevision: 0,
+  pendingRuleEdits: 0,
+  hiddenRuleScope: "all",
 };
 const prDetailsCache = new Map();
 const prDetailsInFlight = new Map();
@@ -365,7 +426,11 @@ function applyCachedDetails(prs) {
     pr.detailsLoaded = true;
   }
 }
-const saveSettings = () => localStorage.setItem("prc.settings", JSON.stringify(settings));
+const isHostApp = () => typeof demo !== "undefined" && !demo && typeof request === "function";
+const saveSettings = () => {
+  const payload = isHostApp() ? { ...settings, hiddenRules: undefined } : settings;
+  localStorage.setItem("prc.settings", JSON.stringify(payload));
+};
 const activeRole = () => (state.tab === "review" ? "reviewer" : "author");
 
 function setTab(tab) {
@@ -408,25 +473,96 @@ function completeWelcome(target) {
   render();
 }
 
+let ruleRefreshTimer = null;
+function scheduleRuleRefresh(provider) {
+  if (!isHostApp() || typeof refresh !== "function") return;
+  clearTimeout(ruleRefreshTimer);
+  ruleRefreshTimer = setTimeout(() => {
+    ruleRefreshTimer = null;
+    refresh(false, { provider: provider || "all" });
+  }, 2200);
+}
+
 function availablePrs() {
   return (state.data?.prs || []).filter((pr) => !isPrHidden(pr, settings.hiddenRules));
 }
 function addHiddenRule(rule) {
-  const rules = settings.hiddenRules || [];
-  if (!rules.some((item) => hiddenRuleKey(item) === hiddenRuleKey(rule))) {
-    settings.hiddenRules = [...rules, rule];
-    saveSettings();
+  const normalized = normalizeHiddenRule(rule);
+  if (!normalized) return;
+  const key = hiddenRuleKey(normalized);
+  const previous = settings.hiddenRules || [];
+  const exists = previous.some((item) => hiddenRuleKey(item) === key);
+  if (!exists) {
+    settings.hiddenRules = [...previous, normalized];
+    if (!isHostApp()) saveSettings();
   }
   state.expanded = null;
   state.cursor = -1;
   render();
-  toast(`${rule.type === "author" ? "Author" : "Repository"} hidden. Manage hidden pull requests in Settings.`, 4000);
+  toast(
+    exists ? `${normalized.label} is already hidden.` : `Hid ${normalized.label}`,
+    exists ? 2600 : 5000,
+    exists ? null : { label: "Undo", run: () => removeHiddenRule(normalized) },
+  );
+
+  if (!exists && isHostApp()) {
+    state.pendingRuleEdits = (state.pendingRuleEdits || 0) + 1;
+    request("addHiddenRule", { rule: normalized })
+      .then((res) => {
+        if (typeof res?.rulesRevision === "number" && res.rulesRevision >= (state.rulesRevision || 0)) {
+          state.rulesRevision = res.rulesRevision;
+          if (state.pendingRuleEdits === 1 && Array.isArray(res.hiddenRules)) {
+            settings.hiddenRules = res.hiddenRules;
+            render();
+          }
+        }
+        const providers = state.data?.providers;
+        const truncated = providers?.github?.truncated || providers?.ado?.truncated;
+        if (truncated || normalized.scope === "review") scheduleRuleRefresh(normalized.provider || "all");
+      })
+      .catch((err) => {
+        settings.hiddenRules = (settings.hiddenRules || []).filter((item) => hiddenRuleKey(item) !== key);
+        render();
+        toast(`Could not save hidden rule: ${err.message}`, 4000);
+      })
+      .finally(() => {
+        state.pendingRuleEdits = Math.max(0, (state.pendingRuleEdits || 1) - 1);
+      });
+  }
 }
 function removeHiddenRule(rule) {
-  settings.hiddenRules = (settings.hiddenRules || []).filter((item) => hiddenRuleKey(item) !== hiddenRuleKey(rule));
-  saveSettings();
+  const key = hiddenRuleKey(rule);
+  const previous = settings.hiddenRules || [];
+  const removed = previous.find((item) => hiddenRuleKey(item) === key);
+  settings.hiddenRules = previous.filter((item) => hiddenRuleKey(item) !== key);
+  if (!isHostApp()) saveSettings();
   state.cursor = -1;
   render();
+
+  if (removed && isHostApp()) {
+    state.pendingRuleEdits = (state.pendingRuleEdits || 0) + 1;
+    request("removeHiddenRule", { rule: removed })
+      .then((res) => {
+        if (typeof res?.rulesRevision === "number" && res.rulesRevision >= (state.rulesRevision || 0)) {
+          state.rulesRevision = res.rulesRevision;
+          if (state.pendingRuleEdits === 1 && Array.isArray(res.hiddenRules)) {
+            settings.hiddenRules = res.hiddenRules;
+            render();
+          }
+        }
+        scheduleRuleRefresh(removed.provider || "all");
+      })
+      .catch((err) => {
+        if (!(settings.hiddenRules || []).some((item) => hiddenRuleKey(item) === key)) {
+          settings.hiddenRules = [...(settings.hiddenRules || []), removed];
+        }
+        render();
+        toast(`Could not remove hidden rule: ${err.message}`, 4000);
+      })
+      .finally(() => {
+        state.pendingRuleEdits = Math.max(0, (state.pendingRuleEdits || 1) - 1);
+      });
+  }
 }
 function visiblePrs(includeHidden = false) {
   const q = state.query.trim().toLowerCase();
@@ -710,11 +846,12 @@ function adoOrgsWithoutGroups() {
 
 function openAdoGroupPicker(orgName) {
   const picker = getGroupPicker(orgName);
-  picker.open = true;
+  picker.focused = true;
   openView("accounts");
   state.settingsPage = "groups";
   renderAccounts();
   loadGroupSuggestions(orgName);
+  document.querySelector(`.group-search-input[data-org="${CSS.escape(orgName)}"]`)?.focus();
 }
 
 function renderList() {
@@ -726,7 +863,15 @@ function renderList() {
   const hiddenCount = visiblePrs(true).length - prs.length;
   const hiddenNotice = hiddenCount
     ? h("div", { class: "list-note" }, `${n(hiddenCount, "pull request")} hidden. `,
-        h("button", { class: "link", type: "button", onclick: () => openView("accounts") }, "Manage in Settings"))
+        h("button", { class: "link", type: "button", onclick: () => { openView("accounts"); state.settingsPage = "hidden"; renderAccounts(); } }, "Manage in Settings"))
+    : null;
+  const ghTrunc = (settings.provider === "all" || settings.provider === "github") && !!state.data?.providers?.github?.truncated;
+  const adoTrunc = (settings.provider === "all" || settings.provider === "ado") && !!state.data?.providers?.ado?.truncated;
+  const truncationNotice = isReview && (ghTrunc || adoTrunc)
+    ? h("div", { class: "list-note" },
+        hiddenCount > 0 || (settings.hiddenRules || []).length > 0
+          ? "Scanned up to 500 review requests per source; more may exist."
+          : "Showing the 100 newest review requests per source.")
     : null;
   const buckets = isReview ? REVIEW_BUCKETS : MINE_BUCKETS;
   const classifier = isReview ? reviewBucketOf : bucketOf;
@@ -802,6 +947,7 @@ function renderList() {
         extraActions.length ? h("div", { class: "empty-actions" }, ...extraActions) : null,
       ),
       ...(hiddenNotice ? [hiddenNotice] : []),
+      ...(truncationNotice ? [truncationNotice] : []),
     );
     return;
   }
@@ -832,11 +978,7 @@ function renderList() {
   }
   if (reviewNudge) children.push(reviewNudge);
   if (hiddenNotice) children.push(hiddenNotice);
-  const ghTrunc = (settings.provider === "all" || settings.provider === "github") && !!state.data?.providers?.github?.truncated;
-  const adoTrunc = (settings.provider === "all" || settings.provider === "ado") && !!state.data?.providers?.ado?.truncated;
-  if (isReview && (ghTrunc || adoTrunc)) {
-    children.push(h("div", { class: "list-note" }, "Showing the 100 newest review requests per source."));
-  }
+  if (truncationNotice) children.push(truncationNotice);
   list.replaceChildren(...children);
   applyCursor();
 }
@@ -1476,10 +1618,22 @@ const DEMO_ADO_SUGGESTIONS = [
 function getGroupPicker(orgName) {
   let picker = groupPickers.get(orgName);
   if (!picker) {
-    picker = { open: false, query: "", loading: false, error: null, suggestions: null, results: null, busyIds: new Set(), seq: 0 };
+    picker = { focused: false, query: "", loading: false, error: null, suggestions: null, results: null, busyIds: new Set(), seq: 0 };
     groupPickers.set(orgName, picker);
   }
   return picker;
+}
+
+function groupScopeLabel(name) {
+  const idx = (name || "").lastIndexOf("\\");
+  if (idx <= 0) return "";
+  return name.slice(0, idx).replace(/^\[|\]$/g, "").trim();
+}
+
+function groupMatchesQuery(group, queryLower) {
+  return (group.name || "").toLowerCase().includes(queryLower)
+    || compactGroupName(group.name || "").toLowerCase().includes(queryLower)
+    || (group.email || "").toLowerCase().includes(queryLower);
 }
 
 async function loadGroupSuggestions(orgName) {
@@ -1521,7 +1675,7 @@ async function runGroupSearch(orgName, query) {
   try {
     const groups = demo
       ? await new Promise((resolve) =>
-          setTimeout(() => resolve(DEMO_ADO_SUGGESTIONS.filter((g) => g.name.toLowerCase().includes(trimmed.toLowerCase()) || (g.email || "").toLowerCase().includes(trimmed.toLowerCase()))), 180),
+          setTimeout(() => resolve(DEMO_ADO_SUGGESTIONS.filter((g) => groupMatchesQuery(g, trimmed.toLowerCase()))), 180),
         )
       : (await request("searchReviewerGroups", { organization: orgName, query: trimmed })).groups || [];
     if (picker.seq !== seq) return;
@@ -1539,7 +1693,7 @@ async function toggleWatchedGroup(account, group, watching) {
   const orgName = account.label;
   const picker = getGroupPicker(orgName);
   picker.busyIds.add(group.id.toLowerCase());
-  updateOrgPickerResults(orgName);
+  updateOrgGroupShelf(account);
   try {
     if (demo) {
       account.reviewerGroups = account.reviewerGroups || [];
@@ -1548,7 +1702,7 @@ async function toggleWatchedGroup(account, group, watching) {
       } else if (!account.reviewerGroups.some((g) => g.id.toLowerCase() === group.id.toLowerCase())) {
         account.reviewerGroups.push({ id: group.id, name: group.name, email: group.email || null });
       }
-      renderAccounts();
+      updateOrgGroupShelf(account);
       return;
     }
     if (watching) {
@@ -1564,51 +1718,89 @@ async function toggleWatchedGroup(account, group, watching) {
     toast(err.message);
   } finally {
     picker.busyIds.delete(group.id.toLowerCase());
-    updateOrgPickerResults(orgName);
+    updateOrgGroupShelf(account);
   }
+}
+
+function shouldShowGroupPanel(account, picker) {
+  const query = (picker.query || "").trim();
+  if (query.length > 0 || picker.focused) return true;
+  if ((account.reviewerGroups || []).length > 0) return false;
+  return picker.loading || !!picker.error || (picker.suggestions || []).length > 0;
 }
 
 function buildGroupResultsNodes(account) {
   const picker = getGroupPicker(account.label);
-  const query = picker.query.trim();
+  const query = (picker.query || "").trim();
+  const q = query.toLowerCase();
   const watchedIds = new Set((account.reviewerGroups || []).map((g) => g.id.toLowerCase()));
-  if (picker.loading) {
-    return [h("div", { class: "group-picker-status" }, query.length >= 2 ? "Searching Azure DevOps groups…" : "Loading suggested groups…")];
+  const sourceLabel = { pr: "From your PRs", team: "Your team", search: "Directory" };
+
+  let list = [];
+  let heading = "";
+  let footerNote = "";
+
+  if (query.length >= 2) {
+    const merged = new Map();
+    for (const g of picker.results || []) merged.set(g.id.toLowerCase(), g);
+    for (const g of picker.suggestions || []) {
+      if (groupMatchesQuery(g, q) && !merged.has(g.id.toLowerCase())) merged.set(g.id.toLowerCase(), g);
+    }
+    list = [...merged.values()];
+    if (picker.loading && !list.length) {
+      return [h("div", { class: "group-picker-status" }, "Searching Azure DevOps groups…")];
+    }
+    if (picker.loading) footerNote = "Searching directory…";
+  } else if (query.length === 1) {
+    list = (picker.suggestions || []).filter((g) => groupMatchesQuery(g, q));
+    footerNote = "Type 1 more character to search all Azure DevOps groups.";
+  } else {
+    if (picker.loading) return [h("div", { class: "group-picker-status" }, "Loading suggested groups…")];
+    if (picker.error) return [h("div", { class: "group-picker-status bad" }, picker.error)];
+    list = (picker.suggestions || []).filter((g) => !watchedIds.has(g.id.toLowerCase()));
+    if (list.length) heading = "Suggested from your PRs and teams";
   }
-  if (picker.error) {
+
+  if (picker.error && !list.length) {
     return [h("div", { class: "group-picker-status bad" }, picker.error)];
   }
-  const list = query.length >= 2 ? picker.results || [] : picker.suggestions || [];
   if (!list.length) {
     return [
       h("div", { class: "group-picker-status" },
         query.length >= 2
           ? `No groups match "${query}".`
-          : "No suggested groups yet. Type at least 2 characters to search ADO teams or Entra/AAD groups."),
+          : query.length === 1
+            ? footerNote
+            : "Type at least 2 characters to search ADO teams or Entra/AAD groups."),
     ];
   }
-  const sourceLabel = { pr: "From your PRs", team: "Your team", search: "Directory" };
+
   return [
+    heading ? h("div", { class: "group-results-head" }, heading) : null,
     h("div", { class: "group-results" },
       ...list.map((g) => {
         const isWatching = watchedIds.has(g.id.toLowerCase());
         const busy = picker.busyIds.has(g.id.toLowerCase());
-        const subParts = [sourceLabel[g.source], g.email].filter(Boolean);
+        const displayName = compactGroupName(g.name);
+        const scope = groupScopeLabel(g.name);
+        const subParts = [sourceLabel[g.source], scope, g.email].filter(Boolean);
         return h("div", { class: "group-option" },
           h("div", { class: "group-option-info" },
-            h("div", { class: "group-option-name", title: g.name }, g.name),
+            h("div", { class: "group-option-name", title: g.name }, displayName),
             subParts.length ? h("div", { class: "group-option-sub", title: subParts.join(" · ") }, subParts.join(" · ")) : null,
           ),
           h("button", {
             type: "button",
             class: `group-option-btn${isWatching ? " watching" : ""}`,
             disabled: busy,
+            onmousedown: (e) => e.preventDefault(),
             onclick: () => toggleWatchedGroup(account, g, isWatching),
           }, isWatching ? "Watching ✓" : "Watch"),
         );
       }),
     ),
-  ];
+    footerNote ? h("div", { class: "group-picker-status" }, footerNote) : null,
+  ].filter(Boolean);
 }
 
 function updateOrgPickerResults(orgName) {
@@ -1616,36 +1808,49 @@ function updateOrgPickerResults(orgName) {
   if (!wrap) return;
   const account = (state.data?.accounts || []).find((a) => a.provider === "ado" && a.label === orgName);
   if (!account) return;
+  const picker = getGroupPicker(orgName);
+  const visible = shouldShowGroupPanel(account, picker);
+  wrap.hidden = !visible;
+  if (!visible) { wrap.replaceChildren(); return; }
   wrap.replaceChildren(...buildGroupResultsNodes(account));
 }
 
 function updateOrgGroupShelf(account) {
-  const chipsWrap = document.querySelector(`.org-group-chips-wrap[data-org="${CSS.escape(account.label)}"]`);
-  const labelEl = document.querySelector(`.org-groups-label[data-org="${CSS.escape(account.label)}"]`);
-  if (!chipsWrap || !labelEl) { renderAccounts(); return; }
-  const watched = account.reviewerGroups || [];
-  labelEl.textContent = watched.length ? `Review groups (${watched.length})` : "Review groups";
-  chipsWrap.replaceChildren(buildWatchedGroupChips(account));
+  const watchedWrap = document.querySelector(`.org-watched-wrap[data-org="${CSS.escape(account.label)}"]`);
+  if (!watchedWrap) { renderAccounts(); return; }
+  watchedWrap.replaceChildren(...buildWatchedGroupNodes(account));
   updateOrgPickerResults(account.label);
 }
 
-function buildWatchedGroupChips(account) {
+function buildWatchedGroupNodes(account) {
   const watched = account.reviewerGroups || [];
-  if (!watched.length) return h("div", { class: "org-groups-empty" }, "Direct review requests only.");
-  return h("div", { class: "group-chips" },
-    ...watched.map((g) =>
-      h("span", { class: "filter-chip", title: g.email ? `${g.name} (${g.email})` : g.name },
-        h("span", { class: "filter-chip-label" }, g.name),
+  const picker = getGroupPicker(account.label);
+  if (!watched.length) {
+    return [h("div", { class: "hidden-empty" }, "No groups watched yet. Direct review requests still show on To review.")];
+  }
+  return [
+    h("div", { class: "setup-head group-watched-head" }, h("h3", {}, `Watching (${watched.length})`)),
+    ...watched.map((g) => {
+      const displayName = compactGroupName(g.name);
+      const sub = [groupScopeLabel(g.name), g.email].filter(Boolean).join(" · ");
+      const busy = picker.busyIds?.has(g.id.toLowerCase());
+      return h("div", { class: "card group-watched-row" },
+        icon("people", "hidden-rule-icon"),
+        h("div", { class: "text" },
+          h("div", { class: "group-watched-name", title: g.name }, displayName),
+          sub ? h("div", { class: "desc", title: g.email ? `${g.name} (${g.email})` : g.name }, sub) : null,
+        ),
         h("button", {
           type: "button",
-          class: "filter-chip-remove",
-          title: `Stop watching ${g.name}`,
-          "aria-label": `Stop watching ${g.name}`,
+          class: "link",
+          disabled: busy,
+          title: `Stop watching ${displayName}`,
+          "aria-label": `Stop watching ${displayName}`,
           onclick: () => toggleWatchedGroup(account, g, true),
-        }, icon("close")),
-      ),
-    ),
-  );
+        }, "Remove"),
+      );
+    }),
+  ];
 }
 
 const about = { loaded: false, loading: false, version: "", channel: "stable", isDev: false, status: "idle", update: null, error: "" };
@@ -1777,13 +1982,14 @@ function aboutSection() {
 
 function hiddenRulesSection() {
   const type = state.hiddenRuleType || "author";
-  const rules = settings.hiddenRules || [];
+  const rules = (settings.hiddenRules || []).map(normalizeHiddenRule).filter(Boolean);
+  const existingKeys = new Set(rules.map(hiddenRuleKey));
   const options = new Map();
   for (const pr of state.data?.prs || []) {
     if (!(type === "author" ? pr.author : pr.repoUrl)) continue;
     const rule = hiddenRuleFor(pr, type);
     const key = hiddenRuleKey(rule);
-    if (!rules.some((item) => hiddenRuleKey(item) === key)) options.set(key, rule);
+    if (!existingKeys.has(key)) options.set(key, rule);
   }
   const choices = [...options.values()].sort((a, b) => a.label.localeCompare(b.label));
   const shortHost = (value) => {
@@ -1793,16 +1999,71 @@ function hiddenRulesSection() {
       return url.hostname === "dev.azure.com" && parts[0] ? `${url.hostname}/${parts[0]}` : url.hostname;
     } catch { return value; }
   };
-  const detail = (rule) => rule.type === "author" ? rule.account : shortHost(rule.value);
-  const scope = (rule) => `${PROVIDER[rule.provider]} · ${detail(rule)}`;
-  const fullScope = (rule) => `${PROVIDER[rule.provider]}${rule.type === "author" ? ` · ${rule.account}` : ` · ${rule.value}`}`;
+
+  const accounts = (state.data?.accounts || []).filter((a) => a.enabled);
+  const scopeOptions = [{ value: "all", label: "All accounts", provider: "", account: "" }];
+  const providersPresent = [...new Set(accounts.map((a) => a.provider))];
+  if (providersPresent.length > 1) {
+    for (const p of providersPresent) {
+      scopeOptions.push({ value: `provider:${p}`, label: `All ${PROVIDER[p] || p}`, provider: p, account: "" });
+    }
+  }
+  for (const a of accounts) {
+    const provName = PROVIDER[a.provider] || a.provider;
+    scopeOptions.push({
+      value: `account:${a.provider}:${a.label}`,
+      label: `${provName} · ${a.label}`,
+      provider: a.provider,
+      account: a.label,
+    });
+  }
+  const selectedScopeValue = scopeOptions.some((o) => o.value === state.hiddenRuleScope)
+    ? state.hiddenRuleScope
+    : "all";
+  state.hiddenRuleScope = selectedScopeValue;
+  const activeScope = () => scopeOptions.find((o) => o.value === state.hiddenRuleScope) || scopeOptions[0];
+
+  const ruleDetail = (rule) => {
+    if (rule.type === "repository") return `Repository · ${shortHost(rule.value)}`;
+    const scopeText = rule.scope === "review" ? "To review" : "Author";
+    if (!rule.provider) return `${scopeText} · All accounts`;
+    const prov = PROVIDER[rule.provider] || rule.provider;
+    return rule.account ? `${scopeText} · ${prov} · ${rule.account}` : `${scopeText} · All ${prov}`;
+  };
+  const ruleFullTitle = (rule) => {
+    if (rule.type === "repository") return `${rule.label} (${PROVIDER[rule.provider] || rule.provider} · ${rule.value})`;
+    const parts = [rule.label];
+    if (rule.authorUniqueName && rule.authorUniqueName.toLowerCase() !== rule.label.toLowerCase()) parts.push(rule.authorUniqueName);
+    parts.push(ruleDetail(rule));
+    return parts.join(" · ");
+  };
+
+  const buildTypedRule = (rawText) => {
+    const trimmed = rawText.trim();
+    if (!trimmed) return null;
+    const sc = activeScope();
+    return normalizeHiddenRule({
+      type: "author",
+      match: "contains",
+      scope: "review",
+      provider: sc.provider,
+      account: sc.account || undefined,
+      value: trimmed,
+      label: trimmed,
+    });
+  };
 
   let query = "";
   let open = false;
   let activeIndex = -1;
-  let matches = choices;
+  let entries = [];
 
-  const panel = h("div", { class: "search-panel hidden-picker-panel", role: "listbox", "aria-label": `Available ${type === "author" ? "authors" : "repositories"}`, hidden: true });
+  const panel = h("div", {
+    class: "search-panel hidden-picker-panel",
+    role: "listbox",
+    "aria-label": `Available ${type === "author" ? "authors" : "repositories"}`,
+    hidden: true,
+  });
   const clearBtn = h("button", {
     class: "search-clear",
     type: "button",
@@ -1814,16 +2075,36 @@ function hiddenRulesSection() {
       query = "";
       input.value = "";
       updatePicker();
-      input.focus();
+      input.focus?.();
     },
   }, icon("close"));
+  const addBtn = type === "author"
+    ? h("button", {
+        type: "button",
+        class: "btn accent hidden-add-btn",
+        disabled: true,
+        onmousedown: (e) => e.preventDefault(),
+        onclick: () => {
+          const typed = buildTypedRule(query);
+          if (typed) addHiddenRule(typed);
+        },
+      }, "Add")
+    : null;
+
   const input = h("input", {
     type: "search",
-    placeholder: choices.length ? `Search ${type === "author" ? "authors" : "repositories"} to hide` : "No available choices",
+    placeholder: type === "author"
+      ? "Name, bot, or email (e.g. GitTrain)"
+      : choices.length ? "Search repositories to hide" : "No open repositories to pick",
     "aria-label": `Choose ${type === "author" ? "an author" : "a repository"} to hide`,
     autocomplete: "off",
-    disabled: !choices.length,
-    onfocus: () => { if (choices.length) { open = true; updatePicker(); } },
+    disabled: type === "repository" && !choices.length,
+    onfocus: () => {
+      if (type === "author" ? (choices.length || query.trim()) : choices.length) {
+        open = true;
+        updatePicker();
+      }
+    },
     onblur: () => { open = false; activeIndex = -1; panel.hidden = true; },
     oninput: (e) => { query = e.target.value; open = true; activeIndex = -1; updatePicker(); },
     onkeydown: (e) => {
@@ -1831,72 +2112,158 @@ function hiddenRulesSection() {
         if (open || query) { e.preventDefault(); e.stopPropagation(); open = false; activeIndex = -1; panel.hidden = true; }
         return;
       }
-      if (!open || !matches.length) return;
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (!open || !entries.length) return;
         e.preventDefault();
-        activeIndex = (activeIndex + (e.key === "ArrowUp" ? -1 : 1) + matches.length) % matches.length;
+        activeIndex = (activeIndex + (e.key === "ArrowUp" ? -1 : 1) + entries.length) % entries.length;
         updatePicker();
       } else if (e.key === "Enter") {
-        e.preventDefault();
-        const picked = matches[activeIndex >= 0 ? activeIndex : 0];
-        if (picked) addHiddenRule(picked);
+        if (entries.length) {
+          e.preventDefault();
+          const picked = entries[activeIndex >= 0 ? activeIndex : 0];
+          if (picked) addHiddenRule(picked.rule);
+        } else if (type === "author" && query.trim()) {
+          e.preventDefault();
+          const typed = buildTypedRule(query);
+          if (typed) addHiddenRule(typed);
+        }
       }
     },
   });
   const searchBox = h("div", { class: "search" }, input, clearBtn, icon("search", "search-icon"));
 
   function updatePicker() {
-    const q = query.trim().toLowerCase();
+    const trimmed = query.trim();
+    const q = trimmed.toLowerCase();
     searchBox.classList?.toggle("has-query", !!query);
     clearBtn.hidden = !query;
-    matches = q ? choices.filter((r) => r.label.toLowerCase().includes(q) || detail(r).toLowerCase().includes(q)) : choices;
-    if (activeIndex >= matches.length) activeIndex = matches.length - 1;
-    panel.hidden = !open || !choices.length;
+    if (addBtn) addBtn.disabled = !trimmed;
+
+    const matchingChoices = q
+      ? choices.filter((r) =>
+          r.label.toLowerCase().includes(q)
+          || (r.account || "").toLowerCase().includes(q)
+          || (r.authorUniqueName || "").toLowerCase().includes(q)
+          || shortHost(r.value).toLowerCase().includes(q))
+      : choices;
+
+    entries = [];
+    if (type === "author" && trimmed) {
+      const typed = buildTypedRule(trimmed);
+      if (typed && !existingKeys.has(hiddenRuleKey(typed))) {
+        entries.push({ kind: "typed", rule: typed });
+      }
+    }
+    for (const r of matchingChoices) entries.push({ kind: "choice", rule: r });
+
+    if (activeIndex >= entries.length) activeIndex = entries.length - 1;
+    panel.hidden = !open || (!entries.length && !q);
     if (panel.hidden) return;
+
+    if (!entries.length) {
+      panel.replaceChildren(h("div", { class: "group-picker-status" },
+        type === "author"
+          ? `"${trimmed}" is already hidden.`
+          : "No matching repositories."));
+      return;
+    }
+
+    const sc = activeScope();
     panel.replaceChildren(
-      matches.length
-        ? h("div", { class: "repo-list" }, ...matches.map((rule, index) => h("button", {
+      h("div", { class: "repo-list" }, ...entries.map((entry, index) => {
+        if (entry.kind === "typed") {
+          return h("button", {
             type: "button",
             role: "option",
-            class: `repo-option${index === activeIndex ? " active" : ""}`,
-            title: `${rule.label} (${fullScope(rule)})`,
+            class: `repo-option hidden-custom-option${index === activeIndex ? " active" : ""}`,
+            title: `Hide review requests where author name or email contains "${entry.rule.value}"`,
             onmousedown: (e) => e.preventDefault(),
-            onclick: () => addHiddenRule(rule),
+            onclick: () => addHiddenRule(entry.rule),
           },
-            h("img", { class: `provider-icon ${rule.provider}`, src: PROVIDER_ICON[rule.provider], alt: "", "aria-hidden": "true" }),
+            icon("people", "hidden-option-icon"),
             h("span", { class: "repo-option-text" },
-              h("span", { class: "repo-option-name" }, rule.label),
-              h("span", { class: "repo-option-org" }, detail(rule)),
+              h("span", { class: "repo-option-name" }, `Hide authors matching "${entry.rule.value}"`),
+              h("span", { class: "repo-option-org" }, `To review only · Name or email · ${sc.label}`),
             ),
-          )))
-        : h("div", { class: "group-picker-status" }, `No matching ${type === "author" ? "authors" : "repositories"}.`),
+          );
+        }
+        const rule = entry.rule;
+        const sub = rule.type === "author"
+          ? [rule.authorUniqueName && rule.authorUniqueName.toLowerCase() !== rule.label.toLowerCase() ? rule.authorUniqueName : null, rule.account].filter(Boolean).join(" · ")
+          : shortHost(rule.value);
+        return h("button", {
+          type: "button",
+          role: "option",
+          class: `repo-option${index === activeIndex ? " active" : ""}`,
+          title: ruleFullTitle(rule),
+          onmousedown: (e) => e.preventDefault(),
+          onclick: () => addHiddenRule(rule),
+        },
+          h("img", { class: `provider-icon ${rule.provider}`, src: PROVIDER_ICON[rule.provider], alt: "", "aria-hidden": "true" }),
+          h("span", { class: "repo-option-text" },
+            h("span", { class: "repo-option-name" }, rule.label),
+            h("span", { class: "repo-option-org" }, sub),
+          ),
+        );
+      })),
     );
   }
 
+  const scopeSelect = type === "author" && scopeOptions.length > 2
+    ? h("select", {
+        class: "hidden-scope-select",
+        "aria-label": "Applies to",
+        title: "Choose which accounts a typed author rule applies to",
+        onchange: (e) => {
+          state.hiddenRuleScope = e.target.value;
+          if (open) updatePicker();
+        },
+      }, ...scopeOptions.map((opt) => h("option", { value: opt.value, selected: opt.value === state.hiddenRuleScope }, opt.label)))
+    : null;
+
   return [
-    h("p", { class: "hint" }, "Hide authors or repositories from both tabs and badge counts. Rules stay on this device."),
-    h("p", { class: "hint" }, "Author rules match the displayed name within an account. Repository rules match the exact repository URL."),
+    h("p", { class: "hint" }, "Hide noisy bots, authors, or repositories from your lists and badge counts."),
+    h("div", { class: "hidden-composer" },
+      h("div", { class: "hidden-composer-bar" },
+        h("div", { class: "provider-pills hidden-type-pills", role: "group", "aria-label": "Hide by" },
+          ...[["author", "Author"], ["repository", "Repository"]].map(([value, label]) =>
+            h("button", {
+              type: "button",
+              class: `provider-pill${type === value ? " active" : ""}`,
+              "aria-pressed": String(type === value),
+              onclick: () => { if (type !== value) { state.hiddenRuleType = value; renderAccounts(); } },
+            }, label),
+          ),
+        ),
+        scopeSelect,
+      ),
+      h("div", { class: "hidden-picker" },
+        h("div", { class: "hidden-input-row" }, searchBox, addBtn),
+        panel,
+      ),
+      h("div", { class: "hidden-composer-note" },
+        type === "author"
+          ? "Typed names match author name or email on To review only. Pick an active author to hide on both tabs."
+          : "Pick an open repository above, or right-click any pull request to hide its repository.",
+      ),
+    ),
+    h("div", { class: "setup-head" }, h("h3", {}, rules.length ? `Active rules (${rules.length})` : "Active rules")),
     ...rules.map((rule) => h("div", { class: "card hidden-rule" },
+      rule.provider && PROVIDER_ICON[rule.provider]
+        ? h("img", { class: `provider-icon ${rule.provider}`, src: PROVIDER_ICON[rule.provider], alt: "", "aria-hidden": "true" })
+        : icon("people", "hidden-rule-icon"),
       h("div", { class: "text" },
-        h("div", { class: "hidden-rule-name", title: rule.label }, `${rule.type === "author" ? "Author" : "Repository"}: ${rule.label}`),
-        h("div", { class: "desc", title: fullScope(rule) }, scope(rule)),
+        h("div", { class: "hidden-rule-title" },
+          h("span", { class: "hidden-rule-name", title: rule.label }, rule.label),
+          rule.match === "contains" ? h("span", { class: "hidden-rule-tag" }, "Contains") : null,
+        ),
+        h("div", { class: "desc", title: ruleFullTitle(rule) }, ruleDetail(rule)),
       ),
       h("button", { class: "link", type: "button", "aria-label": `Show pull requests from ${rule.label}`, onclick: () => removeHiddenRule(rule) }, "Show"),
     )),
-    !rules.length ? h("p", { class: "hint" }, "No hidden authors or repositories.") : null,
-    h("div", { class: "hidden-rule-form" },
-      h("div", { class: "provider-pills hidden-type-pills", role: "group", "aria-label": "Hide by" },
-        ...[["author", "Author"], ["repository", "Repository"]].map(([value, label]) =>
-          h("button", {
-            type: "button",
-            class: `provider-pill${type === value ? " active" : ""}`,
-            "aria-pressed": String(type === value),
-            onclick: () => { if (type !== value) { state.hiddenRuleType = value; renderAccounts(); } },
-          }, label),
-        ),
-      ),
-      h("div", { class: "hidden-picker" }, searchBox, panel),
-    ),
+    !rules.length
+      ? h("div", { class: "hidden-empty" }, "No hidden rules yet. Right-click any pull request to hide its author or repository, or add one above.")
+      : null,
   ].filter(Boolean);
 }
 
@@ -1955,30 +2322,96 @@ function renderAccounts() {
     ),
   );
 
-  const adoCards = adoAccounts.map((a) => {
-    const picker = getGroupPicker(a.label);
-    const watched = a.reviewerGroups || [];
-    const searchInput = picker.open
-      ? h("div", { class: `search${picker.query ? " has-query" : ""}` },
+  const adoCards = adoAccounts.map((a) =>
+    h(
+      "div",
+      { class: "card ado-org-card" },
+      h(
+        "div",
+        { class: "card-head" },
+        h("div", { class: "text" }, h("div", {}, a.label), h("div", { class: `desc${a.ok ? "" : " bad"}` }, a.scope)),
+        toggleSwitch(a.enabled, `Show pull requests from ${a.label}`, async (e) => {
+          const enabled = e.target.checked;
+          try {
+            if (demo) { a.enabled = enabled; render(); }
+            else { await request("toggleAccount", { accountId: a.id, enabled }); await refresh(false, { provider: "ado" }); }
+          } catch (err) { e.target.checked = !enabled; toast(err.message); }
+        }),
+        h("button", {
+          class: "link",
+          type: "button",
+          onclick: async () => {
+            try {
+              if (demo) { state.data.accounts = state.data.accounts.filter((i) => i.id !== a.id); render(); }
+              else { await request("removeOrganization", { name: a.label }); await refresh(false, { provider: "ado" }); }
+            } catch (err) { toast(err.message); }
+          },
+        }, "Remove"),
+      ),
+    ),
+  );
+
+  const enabledAdoAccounts = adoAccounts.filter((a) => a.enabled);
+  const adoGroupSections = page === "groups"
+    ? enabledAdoAccounts.map((a) => {
+        const picker = getGroupPicker(a.label);
+        if (picker.suggestions === null && !picker.loading) loadGroupSuggestions(a.label);
+        const showPanel = shouldShowGroupPanel(a, picker);
+        const searchInput = h("div", { class: `search${picker.query ? " has-query" : ""}` },
           h("input", {
             type: "search",
             class: "group-search-input",
+            "data-org": a.label,
             value: picker.query,
             placeholder: "Search ADO teams or Entra/AAD groups…",
             "aria-label": `Search reviewer groups in ${a.label}`,
             autocomplete: "off",
+            onfocus: () => {
+              picker.focused = true;
+              if (picker.suggestions === null && !picker.loading) loadGroupSuggestions(a.label);
+              else updateOrgPickerResults(a.label);
+            },
+            onblur: () => {
+              picker.focused = false;
+              updateOrgPickerResults(a.label);
+            },
             oninput: (e) => {
               picker.query = e.target.value;
+              picker.focused = true;
               const box = e.target.parentElement;
               box?.classList.toggle("has-query", !!picker.query);
               const clear = box?.querySelector(".search-clear");
               if (clear) clear.hidden = !picker.query;
               clearTimeout(groupSearchTimers.get(a.label));
-              const timer = setTimeout(() => runGroupSearch(a.label, picker.query), 250);
-              groupSearchTimers.set(a.label, timer);
+              if (picker.query.trim().length < 2) {
+                runGroupSearch(a.label, picker.query);
+              } else {
+                updateOrgPickerResults(a.label);
+                const timer = setTimeout(() => runGroupSearch(a.label, picker.query), 250);
+                groupSearchTimers.set(a.label, timer);
+              }
             },
             onkeydown: (e) => {
-              if (e.key === "Enter") {
+              if (e.key === "Escape") {
+                if (picker.query) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  picker.query = "";
+                  e.target.value = "";
+                  const box = e.target.parentElement;
+                  box?.classList.toggle("has-query", false);
+                  const clear = box?.querySelector(".search-clear");
+                  if (clear) clear.hidden = true;
+                  clearTimeout(groupSearchTimers.get(a.label));
+                  runGroupSearch(a.label, "");
+                } else if (picker.focused) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  picker.focused = false;
+                  e.target.blur();
+                  updateOrgPickerResults(a.label);
+                }
+              } else if (e.key === "Enter") {
                 e.preventDefault();
                 clearTimeout(groupSearchTimers.get(a.label));
                 runGroupSearch(a.label, picker.query);
@@ -1991,73 +2424,36 @@ function renderAccounts() {
             title: "Clear search",
             "aria-label": "Clear search",
             hidden: !picker.query,
-            onclick: () => {
+            onmousedown: (e) => e.preventDefault(),
+            onclick: (e) => {
               picker.query = "";
+              const box = e.currentTarget.parentElement;
+              const inputEl = box?.querySelector("input");
+              if (inputEl) { inputEl.value = ""; inputEl.focus(); }
+              box?.classList.toggle("has-query", false);
+              e.currentTarget.hidden = true;
               clearTimeout(groupSearchTimers.get(a.label));
               runGroupSearch(a.label, "");
-              renderAccounts();
             },
           }, icon("close")),
           icon("search", "search-icon"),
-        )
-      : null;
+        );
 
-    return h(
-      "div",
-      { class: "card ado-org-card" },
-      h(
-        "div",
-        { class: "card-head" },
-        h("div", { class: "text" }, h("div", {}, a.label), h("div", { class: `desc${a.ok ? "" : " bad"}` }, a.scope)),
-        page === "connections" ? toggleSwitch(a.enabled, `Show pull requests from ${a.label}`, async (e) => {
-          const enabled = e.target.checked;
-          try {
-            if (demo) { a.enabled = enabled; render(); }
-            else { await request("toggleAccount", { accountId: a.id, enabled }); await refresh(false, { provider: "ado" }); }
-          } catch (err) { e.target.checked = !enabled; toast(err.message); }
-        }) : null,
-        page === "connections" ? h("button", {
-          class: "link",
-          type: "button",
-          onclick: async () => {
-            try {
-              if (demo) { state.data.accounts = state.data.accounts.filter((i) => i.id !== a.id); render(); }
-              else { await request("removeOrganization", { name: a.label }); await refresh(false, { provider: "ado" }); }
-            } catch (err) { toast(err.message); }
-          },
-        }, "Remove") : null,
-      ),
-      page === "groups" && a.enabled
-        ? h(
-            "div",
-            { class: "org-groups" },
-            h(
-              "div",
-              { class: "org-groups-head" },
-              h("span", { class: "org-groups-label", "data-org": a.label }, watched.length ? `Review groups (${watched.length})` : "Review groups"),
-              h("button", {
-                type: "button",
-                class: "link",
-                onclick: () => {
-                  picker.open = !picker.open;
-                  renderAccounts();
-                  if (picker.open && !picker.suggestions) loadGroupSuggestions(a.label);
-                },
-              }, picker.open ? "Done" : watched.length ? "Manage" : "+ Add groups"),
+        return h("div", { class: "org-groups" },
+          h("div", { class: "org-groups-title" },
+            h("span", { class: "org-groups-name" }, a.label),
+            h("span", { class: `org-groups-scope${a.ok ? "" : " bad"}` }, a.scope),
+          ),
+          h("div", { class: "group-composer" },
+            searchInput,
+            h("div", { class: "group-results-wrap", "data-org": a.label, hidden: !showPanel },
+              ...(showPanel ? buildGroupResultsNodes(a) : []),
             ),
-            h("div", { class: "org-group-chips-wrap", "data-org": a.label }, buildWatchedGroupChips(a)),
-            picker.open
-              ? h(
-                  "div",
-                  { class: "group-picker" },
-                  searchInput,
-                  h("div", { class: "group-results-wrap", "data-org": a.label }, ...buildGroupResultsNodes(a)),
-                )
-              : null,
-          )
-        : null,
-    );
-  });
+          ),
+          h("div", { class: "org-watched-wrap", "data-org": a.label }, ...buildWatchedGroupNodes(a)),
+        );
+      })
+    : [];
 
   const ghEmptyHelper = !ghAccounts.length
     ? h("div", { class: "inline-setup" },
@@ -2100,9 +2496,9 @@ function renderAccounts() {
       adoEmptyHelper,
       state.addingOrganization ? orgForm(() => { state.addingOrganization = false; render(); }) : h("button", { class: "link add", onclick: () => { state.addingOrganization = true; render(); } }, "Add organization"),
       ] : [
-        h("p", { class: "hint" }, "Watch groups to include their Azure DevOps review requests."),
-        ...adoCards.filter((_, index) => adoAccounts[index].enabled),
-        !adoAccounts.some((a) => a.enabled) ? h("p", { class: "hint" }, "Enable an Azure DevOps organization in Accounts to watch its groups.") : null,
+        h("p", { class: "hint" }, "Watch teams or Entra/AAD groups to include their Azure DevOps review requests."),
+        ...adoGroupSections,
+        !enabledAdoAccounts.length ? h("p", { class: "hint" }, "Enable an Azure DevOps organization in Accounts to watch its groups.") : null,
       ]),
     ].filter(Boolean),
   );
@@ -2327,12 +2723,46 @@ $("tab-review")?.addEventListener("click", () => setTab("review"));
 // ---------- loading ----------
 function showStatus(text) { const s = $("status"); s.textContent = text; s.hidden = !text; }
 let toastTimer;
-function toast(text, ms = 1800) {
+function toast(text, ms = 1800, action = null) {
   const t = $("toast");
-  t.textContent = text;
-  t.hidden = false;
+  if (!t) return;
   clearTimeout(toastTimer);
+  if (action && action.label && typeof action.run === "function") {
+    t.replaceChildren(
+      h("span", { class: "toast-text" }, text),
+      h("button", {
+        type: "button",
+        class: "toast-action",
+        onclick: () => {
+          clearTimeout(toastTimer);
+          t.hidden = true;
+          action.run();
+        },
+      }, action.label),
+    );
+  } else {
+    t.textContent = text;
+  }
+  t.hidden = false;
   toastTimer = setTimeout(() => (t.hidden = true), ms);
+}
+
+async function migrateLegacyHiddenRules() {
+  if (!isHostApp() || localStorage.getItem("prc.hiddenRulesMigrated") === "1") return;
+  const legacy = (settings.hiddenRules || []).map(normalizeHiddenRule).filter(Boolean);
+  if (!legacy.length) {
+    localStorage.setItem("prc.hiddenRulesMigrated", "1");
+    return;
+  }
+  try {
+    const res = await request("importHiddenRules", { rules: legacy });
+    if (Array.isArray(res?.hiddenRules)) settings.hiddenRules = res.hiddenRules;
+    if (typeof res?.rulesRevision === "number") state.rulesRevision = res.rulesRevision;
+    saveSettings();
+    localStorage.setItem("prc.hiddenRulesMigrated", "1");
+  } catch {
+    // Retry on the next launch if settings.json could not be updated.
+  }
 }
 
 async function refresh(force, options = {}) {
@@ -2355,6 +2785,12 @@ async function refresh(force, options = {}) {
   try {
     const data = await load(!!force, { refreshAuth, provider });
     applyCachedDetails(data?.prs);
+    if (!demo && Array.isArray(data?.hiddenRules)
+      && (state.pendingRuleEdits || 0) === 0
+      && (typeof data.rulesRevision !== "number" || data.rulesRevision >= (state.rulesRevision || 0))) {
+      settings.hiddenRules = data.hiddenRules;
+      if (typeof data.rulesRevision === "number") state.rulesRevision = data.rulesRevision;
+    }
     state.data = data;
     state.loadedAt = Date.now();
     showStatus("");
@@ -2407,7 +2843,7 @@ if (demo) document.body.classList.toggle("demo-frame", !new URLSearchParams(loca
 send({ type: "clientReady", demo });
 render();
 loadAbout();
-refresh(false);
+migrateLegacyHiddenRules().finally(() => refresh(false));
 
 // ---------- demo data (fictional) ----------
 function demoData() {
@@ -2463,7 +2899,13 @@ function demoData() {
       reviewers: [{ name: "cli-maintainers", vote: null }],
     }),
     pr("ado", "Platform", "telemetry-agent", 11842, "Emit histogram buckets for cold-start latency", "users/morgan/cold-start", t(140), {
-      role: "reviewer", author: "Morgan Lee", reviewAssignment: "group", requestedGroups: ["Platform Reviewers"], groupApproved: false, review: "pending", detailsLoaded: false,
+      role: "reviewer", author: "Morgan Lee", authorUniqueName: "morgan@contoso.com", reviewAssignment: "group", requestedGroups: ["Platform Reviewers"], groupApproved: false, review: "pending", detailsLoaded: false,
+      checks: ck([]),
+      reviewers: [{ name: "Platform Reviewers", vote: null, required: true }],
+    }),
+    pr("ado", "Platform", "deploy-config", 30571, "GitTrain automated merge from main into release/26.4", "gittrain/merge-26.4", t(75), {
+      role: "reviewer", author: "GitTrain Service", authorUniqueName: "gittrain@contoso.com", authorId: "00000000-0000-0000-0000-000000009999",
+      reviewAssignment: "group", requestedGroups: ["Platform Reviewers"], groupApproved: false, review: "pending", detailsLoaded: false,
       checks: ck([]),
       reviewers: [{ name: "Platform Reviewers", vote: null, required: true }],
     }),
