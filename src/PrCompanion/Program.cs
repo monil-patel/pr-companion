@@ -31,7 +31,9 @@ internal static class Program
         var settings = store.Load();
         var github = new GitHubProvider();
         var ado = new AzureDevOpsProvider();
-        var opLock = new SemaphoreSlim(1, 1);
+        var loadLock = new SemaphoreSlim(1, 1);
+        var settingsLock = new SemaphoreSlim(1, 1);
+        long rulesRevision = 1;
         ProviderResult? lastGithub = null;
         ProviderResult? lastAdo = null;
         Updater.ChannelSource = () => settings.UpdateChannel;
@@ -42,12 +44,16 @@ internal static class Program
             switch (type)
             {
                 case "about":
+                    string channel;
+                    await settingsLock.WaitAsync();
+                    try { channel = Updater.NormalizeChannel(settings.UpdateChannel); }
+                    finally { settingsLock.Release(); }
                     popup.Post(new
                     {
                         type = "data",
                         id,
                         version = Updater.CurrentVersionLabel(App),
-                        channel = Updater.NormalizeChannel(settings.UpdateChannel),
+                        channel,
                         isDev = App.IsDev,
                         update = Updater.LastCheck,
                     });
@@ -69,13 +75,13 @@ internal static class Program
             if (type is "suggestReviewerGroups" or "searchReviewerGroups")
             {
                 AdoOrganization org;
-                await opLock.WaitAsync();
+                await settingsLock.WaitAsync();
                 try
                 {
                     var found = FindOrganization(settings, m.Text("organization"));
                     org = new AdoOrganization { Name = found.Name, Tenant = found.Tenant, Enabled = found.Enabled };
                 }
-                finally { opLock.Release(); }
+                finally { settingsLock.Release(); }
 
                 var groups = type == "suggestReviewerGroups"
                     ? await ado.SuggestReviewerGroupsAsync(org)
@@ -91,13 +97,13 @@ internal static class Program
                 if (provider == "ado")
                 {
                     AdoOrganization org;
-                    await opLock.WaitAsync();
+                    await settingsLock.WaitAsync();
                     try
                     {
                         var found = FindOrganization(settings, m.Text("account"));
                         org = new AdoOrganization { Name = found.Name, Tenant = found.Tenant, Enabled = found.Enabled };
                     }
-                    finally { opLock.Release(); }
+                    finally { settingsLock.Release(); }
 
                     details = await ado.LoadDetailsAsync(org, m.Text("projectId"), m.Number("number"));
                 }
@@ -115,53 +121,92 @@ internal static class Program
                 return;
             }
 
-            await opLock.WaitAsync();
+            if (type == "load")
+            {
+                await loadLock.WaitAsync();
+                try
+                {
+                    AppSettings snapshot;
+                    long snapshotRevision;
+                    await settingsLock.WaitAsync();
+                    try
+                    {
+                        SyncFromDisk(store, settings);
+                        snapshot = SettingsStore.Clone(settings);
+                        snapshotRevision = rulesRevision;
+                    }
+                    finally { settingsLock.Release(); }
+
+                    var force = m.Flag("force");
+                    var refreshAuth = m.Flag("refreshAuth");
+                    var scope = m.Text("provider");
+                    var loadGithub = lastGithub is null || !scope.Equals("ado", StringComparison.OrdinalIgnoreCase);
+                    var loadAdo = lastAdo is null || !scope.Equals("github", StringComparison.OrdinalIgnoreCase);
+                    var ghTask = loadGithub ? github.LoadAsync(snapshot, force, refreshAuth) : Task.FromResult(lastGithub!);
+                    var adoTask = loadAdo ? ado.LoadAsync(snapshot, force, refreshAuth) : Task.FromResult(lastAdo!);
+                    var results = await Task.WhenAll(ghTask, adoTask);
+                    lastGithub = results[0];
+                    lastAdo = results[1];
+                    popup.Post(new
+                    {
+                        type = "data",
+                        id,
+                        prs = results.SelectMany(r => r.PullRequests),
+                        accounts = results.SelectMany(r => r.Accounts),
+                        providers = new { github = results[0].State, ado = results[1].State },
+                        hiddenRules = snapshot.HiddenRules,
+                        rulesRevision = snapshotRevision,
+                    });
+                }
+                finally { loadLock.Release(); }
+                return;
+            }
+
+            await settingsLock.WaitAsync();
             try
             {
                 switch (type)
                 {
-                    case "load":
-                        var force = m.Flag("force");
-                        var refreshAuth = m.Flag("refreshAuth");
-                        var scope = m.Text("provider");
-                        var loadGithub = lastGithub is null || !scope.Equals("ado", StringComparison.OrdinalIgnoreCase);
-                        var loadAdo = lastAdo is null || !scope.Equals("github", StringComparison.OrdinalIgnoreCase);
-                        var ghTask = loadGithub ? github.LoadAsync(settings, force, refreshAuth) : Task.FromResult(lastGithub!);
-                        var adoTask = loadAdo ? ado.LoadAsync(settings, force, refreshAuth) : Task.FromResult(lastAdo!);
-                        var results = await Task.WhenAll(ghTask, adoTask);
-                        lastGithub = results[0];
-                        lastAdo = results[1];
-                        popup.Post(new
-                        {
-                            type = "data",
-                            id,
-                            prs = results.SelectMany(r => r.PullRequests),
-                            accounts = results.SelectMany(r => r.Accounts),
-                            providers = new { github = results[0].State, ado = results[1].State }
-                        });
-                        break;
                     case "toggleAccount":
-                        MutateSettings(store, settings, () => ToggleAccount(settings, m.Text("accountId"), m.Flag("enabled")));
+                        MutateSettings(store, settings, s => ToggleAccount(s, m.Text("accountId"), m.Flag("enabled")));
                         popup.Post(new { type = "data", id });
                         break;
                     case "addOrganization":
-                        MutateSettings(store, settings, () => AddOrganization(settings, m.Text("name"), m.Text("tenant")));
+                        MutateSettings(store, settings, s => AddOrganization(s, m.Text("name"), m.Text("tenant")));
                         popup.Post(new { type = "data", id });
                         break;
                     case "removeOrganization":
-                        MutateSettings(store, settings, () => RemoveOrganization(settings, m.Text("name")));
+                        MutateSettings(store, settings, s => RemoveOrganization(s, m.Text("name")));
                         popup.Post(new { type = "data", id });
                         break;
                     case "addReviewerGroup":
-                        MutateSettings(store, settings, () => AddReviewerGroup(settings, m.Text("organization"), m.Text("groupId"), m.Text("name"), m.Text("email")));
+                        MutateSettings(store, settings, s => AddReviewerGroup(s, m.Text("organization"), m.Text("groupId"), m.Text("name"), m.Text("email")));
                         popup.Post(new { type = "data", id });
                         break;
                     case "removeReviewerGroup":
-                        MutateSettings(store, settings, () => RemoveReviewerGroup(settings, m.Text("organization"), m.Text("groupId")));
+                        MutateSettings(store, settings, s => RemoveReviewerGroup(s, m.Text("organization"), m.Text("groupId")));
                         popup.Post(new { type = "data", id });
                         break;
+                    case "addHiddenRule":
+                        var toAdd = ParseHiddenRule(m);
+                        MutateSettings(store, settings, s => AddHiddenRule(s, toAdd));
+                        rulesRevision++;
+                        popup.Post(new { type = "data", id, hiddenRules = settings.HiddenRules, rulesRevision });
+                        break;
+                    case "removeHiddenRule":
+                        var toRemove = ParseHiddenRule(m);
+                        MutateSettings(store, settings, s => RemoveHiddenRule(s, toRemove));
+                        rulesRevision++;
+                        popup.Post(new { type = "data", id, hiddenRules = settings.HiddenRules, rulesRevision });
+                        break;
+                    case "importHiddenRules":
+                        var toImport = ParseHiddenRulesArray(m);
+                        MutateSettings(store, settings, s => ImportHiddenRules(s, toImport));
+                        rulesRevision++;
+                        popup.Post(new { type = "data", id, hiddenRules = settings.HiddenRules, rulesRevision });
+                        break;
                     case "setUpdateChannel":
-                        MutateSettings(store, settings, () => settings.UpdateChannel = Updater.NormalizeChannel(m.Text("channel")));
+                        MutateSettings(store, settings, s => s.UpdateChannel = Updater.NormalizeChannel(m.Text("channel")));
                         Updater.PublishCheck(null);
                         popup.Post(new { type = "data", id, channel = settings.UpdateChannel });
                         break;
@@ -171,7 +216,7 @@ internal static class Program
             }
             finally
             {
-                opLock.Release();
+                settingsLock.Release();
             }
         });
     }
@@ -242,21 +287,70 @@ internal static class Program
             throw new InvalidOperationException("Reviewer group was not found.");
     }
 
-    private static void MutateSettings(SettingsStore store, AppSettings settings, Action change)
+    internal static void AddHiddenRule(AppSettings settings, HiddenRule input)
     {
-        var saved = JsonSerializer.Serialize(settings, SettingsStore.JsonOptions);
+        var normalized = HiddenRuleMatcher.Normalize(input);
+        var key = HiddenRuleMatcher.Key(normalized);
+        var index = settings.HiddenRules.FindIndex(r => HiddenRuleMatcher.Key(r).Equals(key, StringComparison.Ordinal));
+        if (index >= 0) settings.HiddenRules[index] = normalized;
+        else settings.HiddenRules.Add(normalized);
+    }
+
+    internal static void RemoveHiddenRule(AppSettings settings, HiddenRule input)
+    {
+        var key = HiddenRuleMatcher.Key(input);
+        settings.HiddenRules.RemoveAll(r => HiddenRuleMatcher.Key(r).Equals(key, StringComparison.Ordinal));
+    }
+
+    internal static void ImportHiddenRules(AppSettings settings, IEnumerable<HiddenRule> rules)
+    {
+        var existingKeys = new HashSet<string>(settings.HiddenRules.Select(HiddenRuleMatcher.Key), StringComparer.Ordinal);
+        foreach (var rule in rules)
+        {
+            if (!HiddenRuleMatcher.TryNormalize(rule, out var normalized)) continue;
+            var key = HiddenRuleMatcher.Key(normalized);
+            if (existingKeys.Add(key))
+                settings.HiddenRules.Add(normalized);
+        }
+    }
+
+    private static HiddenRule ParseHiddenRule(JsonElement message)
+    {
+        var source = message.TryGetProperty("rule", out var ruleEl) && ruleEl.ValueKind == JsonValueKind.Object ? ruleEl : message;
+        return JsonSerializer.Deserialize<HiddenRule>(source.GetRawText(), SettingsStore.JsonOptions)
+            ?? throw new InvalidOperationException("Hidden rule is required.");
+    }
+
+    private static List<HiddenRule> ParseHiddenRulesArray(JsonElement message)
+    {
+        if (!message.TryGetProperty("rules", out var rulesEl) || rulesEl.ValueKind != JsonValueKind.Array)
+            return [];
+        return JsonSerializer.Deserialize<List<HiddenRule>>(rulesEl.GetRawText(), SettingsStore.JsonOptions) ?? [];
+    }
+
+    private static void SyncFromDisk(SettingsStore store, AppSettings target)
+    {
         try
         {
-            change();
-            store.Save(settings);
+            CopySettings(store.Load(), target);
         }
-        catch
+        catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or TimeoutException)
         {
-            var old = JsonSerializer.Deserialize<AppSettings>(saved, SettingsStore.JsonOptions)!;
-            settings.DisabledAccounts = old.DisabledAccounts;
-            settings.Organizations = old.Organizations;
-            settings.UpdateChannel = old.UpdateChannel;
-            throw;
+            AppLog.Write("settings.sync.error", new { errorType = ex.GetType().Name, error = ex.Message });
         }
+    }
+
+    internal static void CopySettings(AppSettings source, AppSettings target)
+    {
+        target.DisabledAccounts = source.DisabledAccounts;
+        target.Organizations = source.Organizations;
+        target.HiddenRules = source.HiddenRules;
+        target.UpdateChannel = source.UpdateChannel;
+    }
+
+    internal static void MutateSettings(SettingsStore store, AppSettings settings, Action<AppSettings> change)
+    {
+        var updated = store.Mutate(change);
+        CopySettings(updated, settings);
     }
 }

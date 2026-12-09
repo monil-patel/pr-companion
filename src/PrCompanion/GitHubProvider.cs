@@ -8,6 +8,7 @@ namespace PrCompanion;
 internal sealed class GitHubProvider
 {
     internal const int ReviewCap = 100;
+    internal const int ReviewScanLimit = 500;
 
     private sealed record DiscoveredAccount(string Host, string Login, bool Active)
     {
@@ -159,13 +160,13 @@ internal sealed class GitHubProvider
                     bool accountTruncated;
                     try
                     {
-                        (result, warnings, accountTruncated) = await FetchAsync(entry.Host, entry.Login, label, token);
+                        (result, warnings, accountTruncated) = await FetchAsync(entry.Host, entry.Login, label, token, settings.HiddenRules);
                     }
                     catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized && fromCache)
                     {
                         tokenCache.TryRemove(id, out _);
                         (token, _) = await GetTokenAsync(entry, force: true);
-                        (result, warnings, accountTruncated) = await FetchAsync(entry.Host, entry.Login, label, token);
+                        (result, warnings, accountTruncated) = await FetchAsync(entry.Host, entry.Login, label, token, settings.HiddenRules);
                     }
 
                     cache[id] = (result, DateTimeOffset.UtcNow);
@@ -369,12 +370,14 @@ internal sealed class GitHubProvider
         ? ["auth", "token", "--hostname", host]
         : ["auth", "token", "--hostname", host, "--user", login];
 
-    private async Task<(List<PullRequest> PullRequests, List<string> Warnings, bool Truncated)> FetchAsync(string host, string login, string label, string token)
+    private async Task<(List<PullRequest> PullRequests, List<string> Warnings, bool Truncated)> FetchAsync(
+        string host, string login, string label, string token, IReadOnlyList<HiddenRule>? hiddenRules = null)
     {
+        var rules = hiddenRules ?? [];
         var endpoint = GraphQlEndpoint(host);
 
-        var authoredTask = FetchSearchAsync(endpoint, token, AuthoredQuery, $"is:pr is:open author:{login}", host, label, "author", login, maxItems: null);
-        var reviewTask = FetchSearchAsync(endpoint, token, ReviewQuery, $"is:pr is:open review-requested:{login}", host, label, "reviewer", login, maxItems: ReviewCap);
+        var authoredTask = FetchSearchAsync(endpoint, token, AuthoredQuery, $"is:pr is:open author:{login}", host, label, "author", login, maxItems: null, rules);
+        var reviewTask = FetchSearchAsync(endpoint, token, ReviewQuery, $"is:pr is:open review-requested:{login}", host, label, "reviewer", login, maxItems: ReviewCap, rules);
         await Task.WhenAll(authoredTask, reviewTask);
 
         var (authored, authoredWarnings, _) = authoredTask.Result;
@@ -392,21 +395,38 @@ internal sealed class GitHubProvider
         var warnings = new List<string>(authoredWarnings.Count + reviewWarnings.Count);
         warnings.AddRange(authoredWarnings);
         warnings.AddRange(reviewWarnings);
-        prs = await avatars.LoadAsync(prs, token, $"github:{host}:{login}", host);
+        prs = await avatars.LoadAsync(prs, token, $"github:{host}:{login}", host,
+            skip: pr => HiddenRuleMatcher.IsHidden(pr, rules));
         return (prs, warnings, reviewTruncated);
     }
 
-    private static async Task<(List<PullRequest> PullRequests, List<string> Warnings, bool Truncated)> FetchSearchAsync(
-        string endpoint, string token, string query, string searchQuery, string host, string label, string role, string login, int? maxItems)
+    internal static async Task<(List<PullRequest> PullRequests, List<string> Warnings, bool Truncated)> CollectSearchPagesAsync(
+        Func<string?, Task<(JsonDocument Document, List<string> Warnings)>> fetchPage,
+        string host, string label, string role, string login,
+        int? maxItems, int rawScanLimit, IReadOnlyList<HiddenRule> hiddenRules)
     {
         var prs = new List<PullRequest>();
         var warnings = new List<string>();
+        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string? cursor = null;
         bool more;
         var truncated = false;
+        var visibleCount = 0;
+        var scanned = 0;
         do
         {
-            var (document, pageWarnings) = await Api.GraphQlAsync(endpoint, token, query, new { search = searchQuery, after = cursor });
+            JsonDocument document;
+            List<string> pageWarnings;
+            try
+            {
+                (document, pageWarnings) = await fetchPage(cursor);
+            }
+            catch (Exception ex) when (maxItems is not null && cursor is not null && Api.IsTransient(ex))
+            {
+                warnings.Add(ex.Message);
+                truncated = true;
+                break;
+            }
             using var doc = document;
             warnings.AddRange(pageWarnings);
             var search = doc.RootElement.GetProperty("data").GetProperty("search");
@@ -415,32 +435,77 @@ internal sealed class GitHubProvider
             var issueCount = search.Number("issueCount");
             if (maxItems is null && issueCount > 1000)
                 throw new InvalidOperationException("GitHub search exceeds its 1,000-result limit.");
+
+            var hitVisibleLimit = false;
             foreach (var node in search.Array("nodes"))
             {
-                if (maxItems is int cap && prs.Count >= cap) { truncated = true; break; }
+                if (maxItems is not null && scanned >= rawScanLimit)
+                {
+                    truncated = true;
+                    break;
+                }
+                scanned++;
                 if (node.ValueKind != JsonValueKind.Object || !node.TryGetProperty("repository", out var repo)
                     || repo.ValueKind != JsonValueKind.Object || !DateTimeOffset.TryParse(node.Text("updatedAt"), out _))
                 {
                     warnings.Add("A pull request could not be loaded.");
                     continue;
                 }
-                prs.Add(ParsePullRequest(node, host, label, role, login));
+
+                var parsed = ParsePullRequest(node, host, label, role, login);
+                if (!seenKeys.Add(parsed.Key)) continue;
+
+                if (maxItems is int cap)
+                {
+                    if (role == "reviewer" && parsed.Author.Equals(login, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var hidden = HiddenRuleMatcher.IsHidden(parsed, hiddenRules);
+                    if (!hidden)
+                    {
+                        if (visibleCount >= cap)
+                        {
+                            truncated = true;
+                            hitVisibleLimit = true;
+                            break;
+                        }
+                        visibleCount++;
+                    }
+                }
+
+                prs.Add(parsed);
             }
+
             if (!search.TryGetProperty("pageInfo", out var page) || page.ValueKind != JsonValueKind.Object
                 || !page.TryGetProperty("hasNextPage", out var hasNextPage)
                 || hasNextPage.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                 throw new InvalidOperationException("GitHub did not return valid pagination information.");
             more = page.Flag("hasNextPage");
-            if (maxItems is int limit && prs.Count >= limit)
+
+            if (hitVisibleLimit) break;
+            if (maxItems is int limit && visibleCount >= limit)
             {
-                if (more || issueCount > limit) truncated = true;
+                if (more) truncated = true;
                 break;
             }
+            if (maxItems is not null && scanned >= rawScanLimit)
+            {
+                if (more) truncated = true;
+                break;
+            }
+
             cursor = page.Text("endCursor");
             if (more && string.IsNullOrEmpty(cursor)) throw new InvalidOperationException("GitHub did not return a continuation cursor.");
         } while (more);
         return (prs, warnings, truncated);
     }
+
+    private static Task<(List<PullRequest> PullRequests, List<string> Warnings, bool Truncated)> FetchSearchAsync(
+        string endpoint, string token, string query, string searchQuery, string host, string label, string role, string login,
+        int? maxItems, IReadOnlyList<HiddenRule> hiddenRules) =>
+        CollectSearchPagesAsync(
+            cursor => Api.GraphQlAsync(endpoint, token, query, new { search = searchQuery, after = cursor }),
+            host, label, role, login, maxItems, ReviewScanLimit, hiddenRules);
 
     internal static PullRequest ParsePullRequest(JsonElement pr, string host, string account, string role = "author", string? currentLogin = null)
     {

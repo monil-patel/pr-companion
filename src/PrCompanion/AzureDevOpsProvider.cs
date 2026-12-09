@@ -10,6 +10,9 @@ internal sealed class AzureDevOpsProvider
 {
     internal const int TransientBannerThreshold = 3;
     internal const int ReviewCap = 100;
+    internal const int ReviewScanLimit = 500;
+    private const int ReviewPageSize = 100;
+    private const int MaxConcurrentGroupQueries = 3;
     internal static readonly TimeSpan TokenRefreshBuffer = TimeSpan.FromMinutes(5);
 
     private sealed record OrgOutcome(
@@ -89,7 +92,7 @@ internal sealed class AzureDevOpsProvider
                 bool orgTruncated;
                 try
                 {
-                    (result, policyErrors, orgTruncated) = await FetchAsync(org, token, tokenSw.ElapsedMilliseconds, fromCache);
+                    (result, policyErrors, orgTruncated) = await FetchAsync(org, token, tokenSw.ElapsedMilliseconds, fromCache, settings.HiddenRules);
                 }
                 catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized && fromCache)
                 {
@@ -100,7 +103,7 @@ internal sealed class AzureDevOpsProvider
                     (token, _) = await GetTokenAsync(org, force: true);
                     tokenSw.Stop();
                     stage = "pull_requests";
-                    (result, policyErrors, orgTruncated) = await FetchAsync(org, token, tokenSw.ElapsedMilliseconds, tokenFromCache: false);
+                    (result, policyErrors, orgTruncated) = await FetchAsync(org, token, tokenSw.ElapsedMilliseconds, tokenFromCache: false, settings.HiddenRules);
                 }
 
                 var now = DateTimeOffset.UtcNow;
@@ -116,7 +119,10 @@ internal sealed class AzureDevOpsProvider
                 {
                     var allTransient = policyErrors.All(e => e.Transient);
                     var failures = RecordFailure(consecutiveFailures, id, allTransient);
-                    var message = $"{org.Name}: Policy data is unavailable for {policyErrors.Count} pull request(s). {policyErrors[0].Message}";
+                    var policyOnlyCount = policyErrors.Count(e => !e.Message.StartsWith("Review page:", StringComparison.Ordinal));
+                    var message = policyOnlyCount == policyErrors.Count
+                        ? $"{org.Name}: Policy data is unavailable for {policyErrors.Count} pull request(s). {policyErrors[0].Message}"
+                        : $"{org.Name}: Some pull request data could not be refreshed. {policyErrors[0].Message}";
                     if (ShouldSuppressBanner(allTransient, hasCache: true, failures))
                     {
                         return new OrgOutcome(result, new Account(id, "ado", org.Name, true, true, scope, null, watchedGroups),
@@ -124,7 +130,7 @@ internal sealed class AzureDevOpsProvider
                     }
                     else
                     {
-                        return new OrgOutcome(result, new Account(id, "ado", org.Name, false, true, "Some policy data is unavailable.", null, watchedGroups),
+                        return new OrgOutcome(result, new Account(id, "ado", org.Name, false, true, "Some pull request data is unavailable.", null, watchedGroups),
                             message, null, null, null, orgTruncated);
                     }
                 }
@@ -275,8 +281,9 @@ internal sealed class AzureDevOpsProvider
     }
 
     private async Task<(List<PullRequest> PullRequests, List<(string Message, bool Transient)> Errors, bool Truncated)> FetchAsync(
-        AdoOrganization org, string token, long tokenMs, bool tokenFromCache)
+        AdoOrganization org, string token, long tokenMs, bool tokenFromCache, IReadOnlyList<HiddenRule>? hiddenRules = null)
     {
+        var rules = hiddenRules ?? [];
         var baseUrl = $"https://dev.azure.com/{Uri.EscapeDataString(org.Name)}";
         var idSw = Stopwatch.StartNew();
         var identityFromCache = identityCache.TryGetValue(org.Name, out var identity);
@@ -294,15 +301,26 @@ internal sealed class AzureDevOpsProvider
         idSw.Stop();
 
         var fetchSw = Stopwatch.StartNew();
+        var pageWarnings = new ConcurrentBag<(string Message, bool Transient)>();
+        bool IsSelfAuthored(JsonElement item) =>
+            item.TryGetProperty("createdBy", out var createdBy) && createdBy.ValueKind == JsonValueKind.Object
+            && createdBy.Text("id").Equals(identity, StringComparison.OrdinalIgnoreCase);
+
+        bool IsHiddenReview(JsonElement item) => IsRawPullRequestHidden(item, org, "reviewer", rules);
+
         var authoredTask = FetchPullRequestPagesAsync(baseUrl, token, "searchCriteria.creatorId", identity, maxItems: null);
-        var directReviewTask = FetchPullRequestPagesAsync(baseUrl, token, "searchCriteria.reviewerId", identity, maxItems: ReviewCap);
+        var directReviewTask = FetchReviewPagesAsync(baseUrl, token, "searchCriteria.reviewerId", identity, ReviewCap, ReviewScanLimit,
+            IsSelfAuthored, IsHiddenReview, pageWarnings);
+        using var groupLimit = new SemaphoreSlim(MaxConcurrentGroupQueries);
         var groupTasks = org.ReviewerGroups
             .Where(g => Guid.TryParse(g.Id, out _))
             .Select(async group =>
             {
+                await groupLimit.WaitAsync();
                 try
                 {
-                    var (items, groupTruncated) = await FetchPullRequestPagesAsync(baseUrl, token, "searchCriteria.reviewerId", group.Id, maxItems: ReviewCap);
+                    var (items, groupTruncated) = await FetchReviewPagesAsync(baseUrl, token, "searchCriteria.reviewerId", group.Id,
+                        ReviewCap, ReviewScanLimit, IsSelfAuthored, IsHiddenReview, pageWarnings);
                     return (Group: group, Items: items, Truncated: groupTruncated);
                 }
                 catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.NotFound)
@@ -310,6 +328,7 @@ internal sealed class AzureDevOpsProvider
                     AppLog.Write("ado.group.query.skipped", new { organization = org.Name, groupId = group.Id, status = (int?)ex.StatusCode });
                     return (Group: group, Items: new List<JsonElement>(), Truncated: false);
                 }
+                finally { groupLimit.Release(); }
             }).ToArray();
 
         await Task.WhenAll(authoredTask, directReviewTask, Task.WhenAll(groupTasks));
@@ -331,6 +350,9 @@ internal sealed class AzureDevOpsProvider
             var projectName = project.Text("name");
             if (!Guid.TryParse(projectId, out _) || string.IsNullOrEmpty(projectName))
                 throw new InvalidOperationException("Azure DevOps returned a pull request without project details.");
+            if (IsRawPullRequestHidden(item, org, "author", rules))
+                return (PullRequest: ParsePullRequest(item, null, org, projectName, detailsLoaded: false, projectId: projectId), Error: ((string Message, bool Transient)?)null);
+
             await limit.WaitAsync();
             try
             {
@@ -355,9 +377,7 @@ internal sealed class AzureDevOpsProvider
         {
             var prId = item.Number("pullRequestId");
             if (prId <= 0 || authoredIds.Contains(prId)) return;
-            if (item.TryGetProperty("createdBy", out var createdBy) && createdBy.ValueKind == JsonValueKind.Object
-                && createdBy.Text("id").Equals(identity, StringComparison.OrdinalIgnoreCase))
-                return;
+            if (IsSelfAuthored(item)) return;
 
             if (!reviewMap.TryGetValue(prId, out var entry))
                 entry = (item, direct, []);
@@ -388,7 +408,9 @@ internal sealed class AzureDevOpsProvider
                 myVote: myVote, groupApproved: groupApproved, detailsLoaded: false, projectId: projectId));
         }
 
-        allPrs = await avatars.LoadAsync(allPrs, token, $"ado:{org.Name}:{identity}", "dev.azure.com");
+        allPrs = await avatars.LoadAsync(allPrs, token, $"ado:{org.Name}:{identity}", "dev.azure.com",
+            skip: pr => HiddenRuleMatcher.IsHidden(pr, rules));
+        var hiddenCount = allPrs.Count(pr => HiddenRuleMatcher.IsHidden(pr, rules));
         AppLog.Write("ado.load.timing", new
         {
             organization = org.Name,
@@ -400,19 +422,122 @@ internal sealed class AzureDevOpsProvider
             policyMs = policySw.ElapsedMilliseconds,
             authoredCount = authoredResults.Length,
             reviewCount = reviewMap.Count,
+            hiddenCount,
             groupCount = groupResults.Count,
             truncated
         });
 
-        return (allPrs, authoredResults.Where(r => r.Error is not null).Select(r => r.Error!.Value).ToList(), truncated);
+        var allErrors = authoredResults.Where(r => r.Error is not null).Select(r => r.Error!.Value).ToList();
+        allErrors.AddRange(pageWarnings);
+        return (allPrs, allErrors, truncated);
     }
+
+    internal static bool IsRawPullRequestHidden(JsonElement pr, AdoOrganization org, string role, IReadOnlyList<HiddenRule> rules)
+    {
+        if (rules.Count == 0) return false;
+        var repo = pr.TryGetProperty("repository", out var r) && r.ValueKind == JsonValueKind.Object ? r : default;
+        var repoName = repo.ValueKind == JsonValueKind.Object ? repo.Text("name") : "";
+        var projectName = repo.ValueKind == JsonValueKind.Object && repo.TryGetProperty("project", out var p) && p.ValueKind == JsonValueKind.Object
+            ? p.Text("name") : "";
+        var repoUrl = !string.IsNullOrEmpty(projectName) && !string.IsNullOrEmpty(repoName)
+            ? $"https://dev.azure.com/{Uri.EscapeDataString(org.Name)}/{Uri.EscapeDataString(projectName)}/_git/{Uri.EscapeDataString(repoName)}"
+            : "";
+        var createdBy = pr.TryGetProperty("createdBy", out var c) && c.ValueKind == JsonValueKind.Object ? c : default;
+        var author = createdBy.ValueKind == JsonValueKind.Object ? createdBy.Text("displayName") : "";
+        var authorId = createdBy.ValueKind == JsonValueKind.Object ? createdBy.Text("id") : "";
+        var authorUniqueName = createdBy.ValueKind == JsonValueKind.Object ? createdBy.Text("uniqueName") : "";
+        return HiddenRuleMatcher.IsHidden("ado", org.Name, role, author, authorId, authorUniqueName, repoUrl, rules);
+    }
+
+    internal static async Task<(List<JsonElement> Items, bool Truncated)> CollectReviewPagesAsync(
+        Func<int, int, Task<JsonElement[]>> fetchPage,
+        int visibleCap,
+        int rawScanLimit,
+        Func<JsonElement, bool> isSelfAuthored,
+        Func<JsonElement, bool> isHidden,
+        Action<Exception>? onPartialPageError = null,
+        int pageSize = ReviewPageSize)
+    {
+        var items = new List<JsonElement>();
+        var seenIds = new HashSet<int>();
+        var visibleCount = 0;
+        var scanned = 0;
+        var skip = 0;
+        var truncated = false;
+
+        while (scanned < rawScanLimit)
+        {
+            var remainingScan = rawScanLimit - scanned;
+            var requestTop = Math.Min(pageSize + 1, remainingScan);
+            JsonElement[] page;
+            try
+            {
+                page = await fetchPage(skip, requestTop);
+            }
+            catch (Exception ex) when (skip > 0 && Api.IsTransient(ex))
+            {
+                onPartialPageError?.Invoke(ex);
+                truncated = true;
+                break;
+            }
+
+            if (page.Length == 0) break;
+
+            var hitVisibleLimit = false;
+            foreach (var raw in page)
+            {
+                scanned++;
+                var prId = raw.Number("pullRequestId");
+                if (prId > 0 && !seenIds.Add(prId)) continue;
+                if (isSelfAuthored(raw)) continue;
+
+                var hidden = isHidden(raw);
+                if (!hidden)
+                {
+                    if (visibleCount >= visibleCap)
+                    {
+                        truncated = true;
+                        hitVisibleLimit = true;
+                        break;
+                    }
+                    visibleCount++;
+                }
+                items.Add(raw.Clone());
+            }
+
+            if (hitVisibleLimit) break;
+            if (page.Length < Math.Min(pageSize, remainingScan)) break;
+
+            skip += page.Length;
+            if (scanned >= rawScanLimit)
+            {
+                truncated = true;
+                break;
+            }
+        }
+
+        return (items, truncated);
+    }
+
+    private static Task<(List<JsonElement> Items, bool Truncated)> FetchReviewPagesAsync(
+        string baseUrl, string token, string filterKey, string identity, int visibleCap, int rawScanLimit,
+        Func<JsonElement, bool> isSelfAuthored, Func<JsonElement, bool> isHidden,
+        ConcurrentBag<(string Message, bool Transient)> pageWarnings) =>
+        CollectReviewPagesAsync(
+            async (skip, top) =>
+            {
+                var url = $"{baseUrl}/_apis/git/pullrequests?{filterKey}={Uri.EscapeDataString(identity)}&searchCriteria.status=active&%24top={top}&%24skip={skip}&api-version=7.1";
+                using var page = await Api.GetAsync(url, token);
+                return page.RootElement.Array("value").Select(item => item.Clone()).ToArray();
+            },
+            visibleCap, rawScanLimit, isSelfAuthored, isHidden,
+            ex => pageWarnings.Add(($"Review page: {ex.Message}", true)));
 
     private static async Task<(List<JsonElement> Items, bool Truncated)> FetchPullRequestPagesAsync(
         string baseUrl, string token, string filterKey, string identity, int? maxItems)
     {
         if (maxItems is int cap)
         {
-            // Ask for cap + 1 in one call to detect truncation without a second round trip.
             var url = $"{baseUrl}/_apis/git/pullrequests?{filterKey}={Uri.EscapeDataString(identity)}&searchCriteria.status=active&%24top={cap + 1}&%24skip=0&api-version=7.1";
             using var page = await Api.GetAsync(url, token);
             var items = page.RootElement.Array("value").ToArray();
@@ -484,15 +609,10 @@ internal sealed class AzureDevOpsProvider
         if (query.Length < 2) return [];
 
         var (token, fromCache) = await GetTokenAsync(org, force: false);
-        var url = $"https://vssps.dev.azure.com/{Uri.EscapeDataString(org.Name)}/_apis/IdentityPicker/Identities";
-        var body = new
-        {
-            identityTypes = new[] { "group" },
-            operationScopes = new[] { "ims", "source" },
-            options = new { MinResults = 10, MaxResults = 25 },
-            properties = new[] { "DisplayName", "SamAccountName", "SignInAddress", "Mail", "MailNickname", "Description", "LocalId" },
-            query
-        };
+        // Use the org host with IMS scope so materialized Entra/AAD groups return their org localId
+        // (vssps returns empty localId for AAD groups, and "source" fills MaxResults with unmaterialized groups).
+        var url = IdentityPickerUrl(org.Name);
+        var body = BuildIdentityPickerRequest(query);
 
         JsonDocument doc;
         try { doc = await Api.PostAsync(url, token, body, "application/json;api-version=5.1-preview.1"); }
@@ -504,6 +624,18 @@ internal sealed class AzureDevOpsProvider
         }
         using (doc) return ParseIdentityPickerGroups(doc.RootElement);
     }
+
+    internal static string IdentityPickerUrl(string organization) =>
+        $"https://dev.azure.com/{Uri.EscapeDataString(organization)}/_apis/IdentityPicker/Identities";
+
+    internal static object BuildIdentityPickerRequest(string query) => new
+    {
+        identityTypes = new[] { "group" },
+        operationScopes = new[] { "ims" },
+        options = new { MinResults = 10, MaxResults = 25 },
+        properties = new[] { "DisplayName", "SamAccountName", "SignInAddress", "Mail", "MailNickname", "Description", "LocalId" },
+        query
+    };
 
     internal static List<AdoReviewerGroupSuggestion> ExtractContainerGroups(IEnumerable<JsonElement> prs)
     {
@@ -641,12 +773,17 @@ internal sealed class AzureDevOpsProvider
         var (policies, checks) = ParsePoliciesAndChecks(evaluations);
         var source = pr.Text("sourceRefName").Replace("refs/heads/", "", StringComparison.Ordinal);
         var target = pr.Text("targetRefName").Replace("refs/heads/", "", StringComparison.Ordinal);
+        var createdBy = pr.GetProperty("createdBy");
+        var authorId = createdBy.Text("id");
+        var authorUniqueName = createdBy.Text("uniqueName");
         return new PullRequest("ado", org.Name, $"ado/{org.Name}/{projectName}/{number}", $"{repoUrl}/pullrequest/{number}", repoUrl, null,
-            projectName, repoName, number, role, pr.GetProperty("createdBy").Text("displayName"), pr.Text("title"),
+            projectName, repoName, number, role, createdBy.Text("displayName"), pr.Text("title"),
             source, target, DateTimeOffset.Parse(pr.Text("creationDate")), "Created", review, pr.Flag("isDraft"),
             pr.Text("mergeStatus") == "conflicts",
             pr.Text("mergeStatus") == "succeeded" && policies is { Count: > 0 } && policies.All(p => p.State == "success"),
             0, checks, reviewers, policies, reviewAssignment, requestedGroups, myVote, groupApproved,
-            DetailsLoaded: detailsLoaded, ProjectId: projectId, AuthorAvatarUrl: pr.GetProperty("createdBy").Text("imageUrl"));
+            DetailsLoaded: detailsLoaded, ProjectId: projectId, AuthorAvatarUrl: createdBy.Text("imageUrl"),
+            AuthorId: string.IsNullOrWhiteSpace(authorId) ? null : authorId,
+            AuthorUniqueName: string.IsNullOrWhiteSpace(authorUniqueName) ? null : authorUniqueName);
     }
 }

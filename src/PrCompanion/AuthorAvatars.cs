@@ -12,12 +12,12 @@ internal sealed class AuthorAvatars
 
     public AuthorAvatars(HttpClient? client = null) => this.client = client ?? Client;
 
-    public async Task<List<PullRequest>> LoadAsync(List<PullRequest> prs, string token, string scope, string host)
+    public async Task<List<PullRequest>> LoadAsync(List<PullRequest> prs, string token, string scope, string host, Func<PullRequest, bool>? skip = null)
     {
         foreach (var entry in cache)
             if (entry.Value.Expires <= DateTimeOffset.UtcNow) cache.TryRemove(entry.Key, out _);
 
-        var images = await Task.WhenAll(prs.Where(p => p.Role == "reviewer" && !string.IsNullOrEmpty(p.AuthorAvatarUrl))
+        var images = await Task.WhenAll(prs.Where(p => p.Role == "reviewer" && !string.IsNullOrEmpty(p.AuthorAvatarUrl) && !(skip?.Invoke(p) ?? false))
             .GroupBy(p => p.AuthorAvatarUrl!)
             .Select(async group =>
             {
@@ -28,7 +28,7 @@ internal sealed class AuthorAvatars
         var byUrl = images.ToDictionary(i => i.Url, i => i.Image);
         return prs.Select(pr => pr with
         {
-            AuthorAvatarUrl = pr.Role == "reviewer" && pr.AuthorAvatarUrl is { } url && byUrl.TryGetValue(url, out var image) ? image : null
+            AuthorAvatarUrl = pr.Role == "reviewer" && !(skip?.Invoke(pr) ?? false) && pr.AuthorAvatarUrl is { } url && byUrl.TryGetValue(url, out var image) ? image : null
         }).ToList();
     }
 

@@ -4,6 +4,7 @@ internal sealed class AppSettings
 {
     public List<string> DisabledAccounts { get; set; } = [];
     public List<AdoOrganization> Organizations { get; set; } = [];
+    public List<HiddenRule> HiddenRules { get; set; } = [];
     public string UpdateChannel { get; set; } = Updater.Stable;
 }
 
@@ -38,6 +39,7 @@ internal sealed record PullRequest(
     bool Draft, bool Conflicts, bool MergeReady, int Unresolved, Checks Checks, List<Reviewer> Reviewers,
     List<Policy>? Policies = null, string? ReviewAssignment = null, List<string>? RequestedGroups = null,
     string? MyVote = null, bool GroupApproved = false, bool DetailsLoaded = true,
-    string? ProjectId = null, string? Host = null, string? AuthorAvatarUrl = null);
+    string? ProjectId = null, string? Host = null, string? AuthorAvatarUrl = null,
+    string? AuthorId = null, string? AuthorUniqueName = null);
 
 internal sealed record ProviderResult(List<PullRequest> PullRequests, List<Account> Accounts, ProviderState State);
