@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest an improvement for PR Companion.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: PR Companion stays intentionally read-only and uses local `gh` and `az` CLI sessions.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: Describe the workflow problem you want to solve.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe how you want PR Companion to behave.
+    validations:
+      required: true

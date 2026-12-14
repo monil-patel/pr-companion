@@ -1,0 +1,59 @@
+name: Bug report
+description: Report an unexpected behavior or crash in PR Companion.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Do not report security vulnerabilities here. Use the Security tab instead.
+  - type: input
+    id: version
+    attributes:
+      label: PR Companion version
+      description: Open More (...) -> Settings -> About and updates to check the version.
+      placeholder: v0.1.9
+    validations:
+      required: true
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows version and architecture
+      options:
+        - Windows 11 (x64)
+        - Windows 11 (ARM64)
+        - Windows 10 (x64)
+        - Windows 10 (ARM64)
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Affected provider
+      options:
+        - GitHub
+        - Azure DevOps
+        - Both / General UI
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: List the steps that trigger the issue.
+      placeholder: |
+        1. Open PR Companion.
+        2. Select ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and actual behavior
+      description: Describe what happened and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log excerpt (optional)
+      description: Paste relevant lines from `%LOCALAPPDATA%\PrCompanion\logs\app.log`. Remove any organization or repository names you do not want to share publicly.
+      render: text
