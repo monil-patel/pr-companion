@@ -1894,7 +1894,7 @@ async function loadAbout() {
   if (about.loaded || about.loading) return;
   about.loading = true;
   try {
-    const m = demo ? { version: "0.1.1", channel: "stable", isDev: false } : await request("about");
+    const m = demo ? { version: "0.1.9", channel: "stable", isDev: false } : await request("about");
     Object.assign(about, { version: m.version, channel: m.channel, isDev: !!m.isDev, loaded: true });
     if (m.update) receiveUpdate(m.update);
   } catch (err) {

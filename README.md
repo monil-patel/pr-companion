@@ -44,10 +44,10 @@ PR Companion checks GitHub Releases for updates when it starts. Available update
 |---|---|
 | <img src="docs/screenshots/welcome.png" alt="Welcome screen" width="320"> | <img src="docs/screenshots/details.png" alt="Expanded pull request with branch, reviewers, and checks" width="320"> |
 | **Welcome.** First run walks you through GitHub and Azure DevOps sign-in. | **Details.** Select a row to see the branch, reviewers, and checks. |
-| <img src="docs/screenshots/review.png" alt="To review tab with direct and group review requests" width="320"> | <img src="docs/screenshots/menu.png" alt="Row menu with open and copy actions" width="320"> |
-| **To review.** Direct requests and team or group requests, with the group that added you. | **Row menu.** Right-click a row to open builds or the repository, or copy the link, branch, or Markdown. |
-| <img src="docs/screenshots/settings.png" alt="Settings with GitHub accounts and Azure DevOps organizations" width="320"> | <img src="docs/screenshots/about.png" alt="About section with version, Check for updates, and beta toggle" width="320"> |
-| **Settings.** Turn accounts on or off, add Azure DevOps organizations, and watch reviewer groups. | **About.** See the installed version, check for updates, and opt in to beta builds. |
+| <img src="docs/screenshots/review.png" alt="To review tab with direct requests and separate reviewer group dropdowns" width="320"> | <img src="docs/screenshots/menu.png" alt="Row menu with open, copy, and hide actions" width="320"> |
+| **To review.** Direct requests and separate dropdowns for each team or reviewer group. | **Row menu.** Right-click a row to open checks or the repository, copy links, or hide an author or repository. |
+| <img src="docs/screenshots/settings.png" alt="Settings index with Accounts, Review groups, Hidden pull requests, and About and updates" width="320"> | <img src="docs/screenshots/about.png" alt="About and updates page with version, Check for updates, and beta toggle" width="320"> |
+| **Settings.** Manage accounts, watched review groups, hidden pull requests, and updates. | **About.** See the installed version, check for updates, and opt in to beta builds. |
 
 ## Release rings
 
@@ -124,6 +124,8 @@ node --test tests
 
 ## Attribution
 
-The taskbar host, popup lifecycle, and theme tokens adapt [opencalendarcompanion](https://github.com/shanselman/opencalendarcompanion) (MIT). See `THIRD-PARTY-NOTICES.txt`. This repository does not have a license yet [TBD].
+PR Companion is licensed under the [MIT License](LICENSE).
+
+The taskbar host, popup lifecycle, and theme tokens adapt [opencalendarcompanion](https://github.com/shanselman/opencalendarcompanion) (MIT). See `THIRD-PARTY-NOTICES.txt`.
 
 The GitHub icon comes from [Simple Icons](https://github.com/simple-icons/simple-icons) (CC0). The Azure DevOps icon comes from [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Azure_DevOps_icon.svg).
